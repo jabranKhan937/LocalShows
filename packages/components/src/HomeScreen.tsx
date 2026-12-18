@@ -82,6 +82,7 @@ import HelpCentre from '../../blocks/helpcentre/src/HelpCentre';
 import Search from '../../blocks/search/src/Search';
 import BrowseGenres from '../../blocks/search/src/BrowseGenres';
 import Notifications from '../../blocks/notifications/src/Notifications';
+import ProfileActivity from '../../blocks/notifications/src/ProfileActivity';
 import Contactus from '../../blocks/contactus/src/Contactus';
 import Settings2 from '../../blocks/settings2/src/Settings2';
 import EditProfile from '../../blocks/user-profile-basic/src/EditProfile';
@@ -358,6 +359,12 @@ const ProfileStack = createStackNavigator({
   },
   RequestManagement: {
     screen: RequestManagement,
+    navigationOptions: {
+      header: null,
+    },
+  },
+  ProfileActivity: {
+    screen: ProfileActivity,
     navigationOptions: {
       header: null,
     },
@@ -923,6 +930,18 @@ const BandProfileStack = createStackNavigator({
   },
   Notifications: {
     screen: Notifications,
+    navigationOptions: {
+      header: null,
+    },
+  },
+  ProfileActivity: {
+    screen: ProfileActivity,
+    navigationOptions: {
+      header: null,
+    },
+  },
+  Chat: {
+    screen: Chat,
     navigationOptions: {
       header: null,
     },

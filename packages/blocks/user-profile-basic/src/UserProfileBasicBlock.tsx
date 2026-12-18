@@ -42,6 +42,7 @@ import {
 import { IEvent } from './UserProfileBasicController';
 import { leftArrow } from '../../events/src/assets';
 import FastImage from '../../../components/src/SafeFastImage';
+import ProfileActivityToolbar from '../../../components/src/ProfileActivityToolbar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import {
@@ -1261,6 +1262,27 @@ export default class UserProfileBasicBlock extends UserProfileBasicController {
     );
   };
 
+  renderProfileActivityToolbar = () => {
+    if (!this.isViewingOwnProfile()) {
+      return null;
+    }
+    const theme = this.getProfileTheme();
+    return (
+      <ProfileActivityToolbar
+        navigation={this.props.navigation}
+        theme={{
+          foreground: theme.foreground,
+          muted: theme.muted,
+          primary: theme.primary,
+          border: theme.border,
+          card: theme.card,
+        }}
+        onOpenActivity={this.openProfileActivity}
+        onOpenChat={this.openProfileActivityChat}
+      />
+    );
+  };
+
   renderPostsFollowersFollowings = () => {
     return (
       <View style={this.styles.statsContainer}>
@@ -1803,6 +1825,7 @@ export default class UserProfileBasicBlock extends UserProfileBasicController {
                     >
                       {this.renderFanIdentity()}
                       {this.renderPostsFollowersFollowings()}
+                      {this.renderProfileActivityToolbar()}
                       {/* {this.state.profileData.data?.attributes?.user_selection?.data?.attributes?.user_categories &&
                       this.renderCategory()}
                     {this.state.profileData.data?.attributes?.user_selection?.data?.attributes?.user_categories &&

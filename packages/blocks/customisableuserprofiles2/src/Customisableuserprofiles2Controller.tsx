@@ -23,6 +23,7 @@ import { CommonActions, DrawerActions } from '@react-navigation/native';
 import { Alert, Linking, TextInput, ScrollView, View } from 'react-native';
 import { subscribeProfileTabPressReset } from '../../../framework/src/profileTabReset';
 import { RowMap } from 'react-native-swipe-list-view';
+import { ProfileActivityFilter } from '../../../components/src/ProfileActivityToolbar';
 import React from 'react';
 
 const monthsShort = [
@@ -582,6 +583,30 @@ export default class Customisableuserprofiles2Controller extends BlockComponent<
     }
 
     this.setState({ newNotification: false });
+  };
+
+  // Profile activity toolbar: opens the Activity screen (likes, comments,
+  // follow back, shares) on the chosen tab.
+  openProfileActivity = (tab: ProfileActivityFilter) => {
+    this.props.navigation.navigate('ProfileActivity', { tab });
+  };
+
+  // Profile activity toolbar: opens the chat inbox (not a single conversation).
+  openProfileActivityChat = async () => {
+    await removeStorageData('startChatWith');
+    await removeStorageData('ChatFromProfile');
+    const chatNavMessage: Message = new Message(
+      getName(MessageEnum.NavigationMessage),
+    );
+    chatNavMessage.addData(
+      getName(MessageEnum.NavigationTargetMessage),
+      'Chat',
+    );
+    chatNavMessage.addData(
+      getName(MessageEnum.NavigationPropsMessage),
+      this.props,
+    );
+    this.send(chatNavMessage);
   };
 
   getUnreadNotificationsCount = async () => {

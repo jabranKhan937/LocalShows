@@ -27,6 +27,7 @@ import {
 import { leftArrow } from '../../events/src/assets';
 import FontAwesome from 'react-native-vector-icons/FontAwesome';
 import FastImage from '../../../components/src/SafeFastImage';
+import ProfileActivityToolbar from '../../../components/src/ProfileActivityToolbar';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import Feather from 'react-native-vector-icons/Feather';
 import MCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -532,6 +533,27 @@ export default class Customisableuserprofiles2 extends Customisableuserprofiles2
         <Text style={this.styles.statValue}>{value ?? 0}</Text>
         <Text style={this.styles.statLabel}>{label}</Text>
       </TouchableOpacity>
+    );
+  };
+
+  renderProfileActivityToolbar = () => {
+    if (!this.isViewingOwnProfile()) {
+      return null;
+    }
+    const theme = this.getProfileTheme();
+    return (
+      <ProfileActivityToolbar
+        navigation={this.props.navigation}
+        theme={{
+          foreground: theme.foreground,
+          muted: theme.muted,
+          primary: theme.primary,
+          border: theme.border,
+          card: theme.card,
+        }}
+        onOpenActivity={this.openProfileActivity}
+        onOpenChat={this.openProfileActivityChat}
+      />
     );
   };
 
@@ -2380,6 +2402,7 @@ export default class Customisableuserprofiles2 extends Customisableuserprofiles2
             <View style={this.styles.profileBody}>
               {this.renderProfileIdentity()}
               {this.renderPostsFollowersFollowings()}
+              {this.renderProfileActivityToolbar()}
               {this.renderAboutAndLinks()}
               {this.state.userProfileData.category_subcat &&
                 this.renderCategory()}
