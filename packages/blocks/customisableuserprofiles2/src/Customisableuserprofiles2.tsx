@@ -847,11 +847,6 @@ export default class Customisableuserprofiles2 extends Customisableuserprofiles2
   renderBio = () => {
     const hasEmail =
       this.state.userProfileData.email && this.isViewingOwnProfile();
-    const phoneRaw =
-      this.state.userProfileData.full_phone_number ||
-      this.state.userProfileData.phone_number ||
-      '';
-    const phone = String(phoneRaw).trim();
     return (
       <>
         {hasEmail && (
@@ -862,7 +857,6 @@ export default class Customisableuserprofiles2 extends Customisableuserprofiles2
             </Text>
           </View>
         )}
-        {this.renderProfileInfoBlock('Cell phone', phone, 'profilePhone')}
         {this.renderBusinessHours()}
       </>
     );
@@ -2401,16 +2395,6 @@ export default class Customisableuserprofiles2 extends Customisableuserprofiles2
                   0 &&
                 this.renderRulesAndRegulations()}
 
-              {!this.isViewingOwnProfile() && (
-                <TouchableOpacity
-                  testID="editProfileBtn"
-                  style={this.styles.contactUsButton}
-                  onPress={this.navigateToChatScreen}
-                >
-                  <Text style={this.styles.editProfileButtonText}>Contact us</Text>
-                </TouchableOpacity>
-              )}
-
               {this.renderShowsPosts()}
             </View>
             <Modal
@@ -2878,16 +2862,6 @@ const createProfileStyles = (theme: typeof redesignTheme) =>
     color: theme.editButtonText,
     fontWeight: '600',
     fontSize: 14,
-  },
-  contactUsButton: {
-    backgroundColor: theme.primary,
-    paddingVertical: 14,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '100%',
-    marginTop: 8,
-    marginBottom: 16,
   },
   tabsRow: {
     flexDirection: 'row',
