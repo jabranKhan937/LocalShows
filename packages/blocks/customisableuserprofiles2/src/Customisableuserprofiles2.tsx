@@ -2137,42 +2137,6 @@ export default class Customisableuserprofiles2 extends Customisableuserprofiles2
     </>
   );
 
-  renderContentTabs = () => {
-    const active = this.state.profileContentTab;
-    return (
-      <View style={this.styles.tabsRow}>
-        <TouchableOpacity
-          testID="showsTab"
-          style={[this.styles.tabPill, active === 'shows' && this.styles.tabPillActive]}
-          onPress={() => this.setProfileContentTab('shows')}
-        >
-          <Text
-            style={[
-              this.styles.tabPillText,
-              active === 'shows' && this.styles.tabPillTextActive,
-            ]}
-          >
-            Shows
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          testID="postsTab"
-          style={[this.styles.tabPill, active === 'posts' && this.styles.tabPillActive]}
-          onPress={() => this.setProfileContentTab('posts')}
-        >
-          <Text
-            style={[
-              this.styles.tabPillText,
-              active === 'posts' && this.styles.tabPillTextActive,
-            ]}
-          >
-            Posts
-          </Text>
-        </TouchableOpacity>
-      </View>
-    );
-  };
-
   renderShowsPosts = () => {
     const hasShows =
       this.state.userProfileData.show_list &&
@@ -2186,7 +2150,6 @@ export default class Customisableuserprofiles2 extends Customisableuserprofiles2
     const active = this.state.profileContentTab;
     return (
       <View ref={this.postViewRef} style={this.styles.contentSection}>
-        {this.renderContentTabs()}
         {active === 'posts'
           ? hasPosts
             ? this.renderPostsList()
@@ -2885,33 +2848,6 @@ const createProfileStyles = (theme: typeof redesignTheme) =>
     color: theme.editButtonText,
     fontWeight: '600',
     fontSize: 14,
-  },
-  tabsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 12,
-    marginBottom: 12,
-  },
-  tabPill: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 18,
-    backgroundColor: theme.tabInactive,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.border,
-    marginRight: 8,
-  },
-  tabPillActive: {
-    backgroundColor: theme.tabActive,
-    borderColor: theme.tabActive,
-  },
-  tabPillText: {
-    color: theme.tabInactiveText,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  tabPillTextActive: {
-    color: theme.tabActiveText,
   },
   hiddenTabPanel: {
     height: 0,
