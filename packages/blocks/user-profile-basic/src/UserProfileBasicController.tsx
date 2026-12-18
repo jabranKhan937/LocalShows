@@ -209,6 +209,16 @@ interface S {
   modalValues: string[];
   bandType: 'Band' | 'Artist';
   website: string;
+  customLinks: Array<{
+    id?: number | string;
+    custom_url: string;
+    custom_url_title: string;
+  }>;
+  customUrlDraft: string;
+  customUrlTitleDraft: string;
+  editingCustomLinkIndex: number | null;
+  showCustomLinkForm: boolean;
+  customLinkError: string;
   aboutUs: string;
   aboutUsError: string;
   affiliatesList: string[];
@@ -344,6 +354,9 @@ export default class UserProfileBasicController extends BlockComponent<
   getBandArtistsAPICallID: any;
   createBandProfileApiCallID: any;
   editBandProfileApiCallID: any;
+  retriedCreateAfterMissingProfile: boolean = false;
+  lastSaveProfileEndpoint: string = '';
+  lastSaveProfileMethod: string = '';
   createFollowApiCallID: string = '';
   toggleLikeApiCallId: string = '';
   getCategoriesListAPICallID: string = '';
@@ -437,6 +450,12 @@ export default class UserProfileBasicController extends BlockComponent<
       modalValues: [],
       bandType: 'Band',
       website: '',
+      customLinks: [],
+      customUrlDraft: '',
+      customUrlTitleDraft: '',
+      editingCustomLinkIndex: null,
+      showCustomLinkForm: false,
+      customLinkError: '',
       aboutUs: '',
       aboutUsError: '',
       affiliatesList: [],
@@ -1602,17 +1621,19 @@ export default class UserProfileBasicController extends BlockComponent<
     // Log for createBandProfile API calls
     if (apiRequestCallId === this.createBandProfileApiCallID || 
         apiRequestCallId === this.editBandProfileApiCallID) {
-      console.log('📨 ========== API RESPONSE RECEIVED ==========');
-      console.log('📨 API Request Call ID:', apiRequestCallId);
-      console.log('📨 Has success response?', !!successResponse);
-      console.log('📨 Has error response?', !!errorResponse);
+      console.log('📥 ========== SAVE PROFILE API RESPONSE ==========');
+      console.log('📥 Method:', this.lastSaveProfileMethod);
+      console.log('📥 Full URL:', this.lastSaveProfileEndpoint);
+      console.log('📥 API Request Call ID:', apiRequestCallId);
+      console.log('📥 Has success response?', !!successResponse);
+      console.log('📥 Has error response?', !!errorResponse);
       if (errorResponse) {
-        console.log('📨 Error Response:', JSON.stringify(errorResponse, null, 2));
+        console.log('📥 Error response:', JSON.stringify(errorResponse, null, 2));
       }
       if (successResponse) {
-        console.log('📨 Success Response:', JSON.stringify(successResponse, null, 2));
+        console.log('📥 Success response:', JSON.stringify(successResponse, null, 2));
       }
-      console.log('📨 ===========================================');
+      console.log('📥 ===============================================');
     }
 
     if (apiRequestCallId && successResponse) {
@@ -1859,7 +1880,39 @@ export default class UserProfileBasicController extends BlockComponent<
   };
 
   handleEditBandProfile = async (responseJson: any) => {
+    if (responseJson?.errors || !responseJson?.data?.attributes) {
+      const errorText =
+        typeof responseJson?.errors === 'string'
+          ? responseJson.errors
+          : responseJson?.errors
+            ? JSON.stringify(responseJson.errors)
+            : '';
+      const profileMissing =
+        errorText.toLowerCase().indexOf('profile does not exist') !== -1;
+
+      if (profileMissing && !this.retriedCreateAfterMissingProfile) {
+        this.retriedCreateAfterMissingProfile = true;
+        console.log(
+          'ℹ️ Profile does not exist, creating it instead of updating',
+        );
+        await setStorageData('editMode', 'false');
+        this.setState({ editMode: false });
+        await this.createBandProfile(true);
+        return;
+      }
+
+      this.setState({ isLoading: false });
+      if (responseJson?.errors) {
+        this.parseApiErrorResponse(responseJson);
+      } else {
+        this.showAlert('Error', 'Profile was not saved. Please try again.');
+      }
+      return;
+    }
+
     this.setState({ isLoading: false });
+    await this.persistSavedProfileDisplay();
+    await this.syncAccountDisplayFields();
     await setStorageData('editMode', 'true');
     const info = {
       user_profile_pic: responseJson.data.attributes.profile_image,
@@ -1882,8 +1935,8 @@ export default class UserProfileBasicController extends BlockComponent<
       (this.props as any).route?.params?.editMode ||
       false;
 
-    if (isEditMode) {
-      console.log('🔙 Edit mode: Profile saved successfully, navigating back');
+      if (isEditMode) {
+      console.log('🔙 Edit mode: Navigating back after profile save.');
       console.log('🔍 Edit mode check:', {
         stateEditMode: this.state.editMode,
         navigationEditMode: this.props.navigation?.state?.params?.editMode,
@@ -1894,9 +1947,6 @@ export default class UserProfileBasicController extends BlockComponent<
       return;
     }
 
-    console.log(
-      '🔄 Profile created successfully, navigating to CategoriesSubCategories',
-    );
     await setStorageData('navigateBack', 'false');
 
     const combinedInfluences = [
@@ -2036,13 +2086,45 @@ export default class UserProfileBasicController extends BlockComponent<
       console.error('❌ ============================================');
       this.parseApiErrorResponse(responseJson);
     } else {
-      console.log('✅ Profile created successfully, navigating to Home...');
+      console.log('✅ Profile created successfully. Navigating to Home.');
+      await this.persistSavedProfileDisplay();
+      await this.syncAccountDisplayFields();
+      const createdAttributes = responseJson.data?.attributes || {};
+      const createdProfileImage =
+        this.resolveMediaUrl(createdAttributes.profile_image) ||
+        this.resolveMediaUrl(createdAttributes.photo);
+      const createdCoverImage =
+        this.resolveMediaUrl(createdAttributes.cover_photo) ||
+        this.resolveMediaUrl(createdAttributes.cover_image);
+      const createdUserId = await getStorageData('user_id');
+      if (createdUserId && createdProfileImage) {
+        const savedProfile = await getStorageData(
+          `fanProfilePhoto_${createdUserId}`,
+        );
+        if (!String(savedProfile || '').startsWith('file://')) {
+          await setStorageData(
+            `fanProfilePhoto_${createdUserId}`,
+            createdProfileImage,
+          );
+          await setStorageData('user_profile_pic', createdProfileImage);
+        }
+      }
+      if (createdUserId && createdCoverImage) {
+        const savedCover = await getStorageData(
+          `fanCoverPhoto_${createdUserId}`,
+        );
+        if (!String(savedCover || '').startsWith('file://')) {
+          await setStorageData(
+            `fanCoverPhoto_${createdUserId}`,
+            createdCoverImage,
+          );
+        }
+      }
       await removeStorageData('popupShown');
       await removeStorageData('signup_band_name');
       await setStorageData('editMode', 'true');
       await setStorageData('redirectionNav', 'Home');
 
-      // Navigate to Home screen (signup complete)
       const tokenMsg = new Message(getName(MessageEnum.AuthTokenEmailMessage));
       tokenMsg.addData('token', this.authToken);
       runEngine.sendMessage(tokenMsg.id, tokenMsg);
@@ -2123,7 +2205,11 @@ export default class UserProfileBasicController extends BlockComponent<
     );
 
     this.handlePrivateAccount(attributes?.private, id);
-    this.updateCoverPhoto(attributes?.cover_photo);
+    if (!this.resolveMediaUrl(this.state.coverPicData?.uri)) {
+      this.updateCoverPhoto(
+        attributes?.cover_photo || attributes?.cover_image || attributes?.photo,
+      );
+    }
 
     const responseForHandler = responseJson.data
       ? responseJson
@@ -2166,6 +2252,7 @@ export default class UserProfileBasicController extends BlockComponent<
       console.log('Administrator Name:', attrs?.administrator_name);
       console.log('Bio/About Us:', attrs?.bio);
       console.log('Website:', attrs?.official_website);
+      console.log('Custom links:', attrs?.custom_links);
       console.log('Instagram:', attrs?.social_media?.instagram);
       console.log('Facebook:', attrs?.social_media?.facebook);
       console.log('LinkedIn:', attrs?.social_media?.linkedin);
@@ -2260,6 +2347,7 @@ export default class UserProfileBasicController extends BlockComponent<
             attributes?.official_website !== 'undefined'
               ? attributes?.official_website
               : '',
+          customLinks: this.normalizeCustomLinks(attributes),
           instagram:
             attributes?.social_media?.instagram &&
             attributes?.social_media?.instagram !== 'undefined'
@@ -2288,6 +2376,14 @@ export default class UserProfileBasicController extends BlockComponent<
           title: attributes?.title || userTitle || '',
           adminName: attributes?.administrator_name || adminName || '',
           profilePic: attributes?.profile_image || '',
+          coverPic: this.resolveMediaUrl(this.state.coverPicData?.uri)
+            || (String(this.state.coverPic || '').startsWith('file://')
+              ? this.state.coverPic
+              : '')
+            || this.resolveMediaUrl(attributes?.cover_photo)
+            || this.resolveMediaUrl(attributes?.cover_image)
+            || this.resolveMediaUrl(attributes?.photo)
+            || this.state.coverPic,
           phoneNumber: attributes?.full_phone_number
             ? attributes?.full_phone_number.toString()
             : '',
@@ -2371,6 +2467,7 @@ export default class UserProfileBasicController extends BlockComponent<
             this.getRulesAndRegulations();
           }
           console.log('Profile data set in state successfully');
+          this.loadSavedFanCover(String(data?.id || ''));
           if (categoryID && categoryID !== '')
             this.getSubCategoriesAPI(categoryID);
           this.getStateList(attributes?.country);
@@ -2448,8 +2545,167 @@ export default class UserProfileBasicController extends BlockComponent<
     }
   };
 
-  updateCoverPhoto = (coverImage: string | null) => {
-    if (coverImage) this.setState({ coverPic: coverImage });
+  resolveMediaUrl = (value: any): string => {
+    if (!value) {
+      return '';
+    }
+    if (typeof value === 'object') {
+      return this.resolveMediaUrl(value.url || value.uri || value.image);
+    }
+    if (typeof value !== 'string') {
+      return '';
+    }
+    let trimmed = value.trim();
+    if (!trimmed || trimmed === 'null' || trimmed === 'undefined') {
+      return '';
+    }
+    if (trimmed.startsWith('//')) {
+      trimmed = `https:${trimmed}`;
+    } else if (trimmed.startsWith('/') || trimmed.startsWith('rails/')) {
+      const { baseURL } = require('../../../framework/src/config');
+      const origin = String(baseURL || '').replace(/\/$/, '');
+      trimmed = `${origin}/${trimmed.replace(/^\//, '')}`;
+    }
+    return trimmed;
+  };
+
+  getFanCoverPhotoUrl = (attributes?: any) => {
+    return (
+      this.resolveMediaUrl(this.state.coverPicData?.uri) ||
+      (String(this.state.coverPic || '').startsWith('file://')
+        ? this.resolveMediaUrl(this.state.coverPic)
+        : '') ||
+      this.resolveMediaUrl(attributes?.cover_photo) ||
+      this.resolveMediaUrl(attributes?.cover_image) ||
+      this.resolveMediaUrl(attributes?.photo) ||
+      this.resolveMediaUrl(this.state.coverPic)
+    );
+  };
+
+  updateCoverPhoto = (coverImage: any) => {
+    const coverUri = this.resolveMediaUrl(coverImage);
+    if (coverUri) this.setState({ coverPic: coverUri });
+  };
+
+  fanCoverStorageKey = async () => {
+    const userId = await getStorageData('user_id');
+    return userId ? `fanCoverPhoto_${userId}` : '';
+  };
+
+  fanProfilePhotoStorageKey = async () => {
+    const userId = await getStorageData('user_id');
+    return userId ? `fanProfilePhoto_${userId}` : '';
+  };
+
+  persistPickedImageFile = async (
+    asset: any,
+    storageKey: string,
+    filePrefix: string,
+  ) => {
+    const sourceUri = this.resolveMediaUrl(
+      typeof asset === 'string' ? asset : asset?.uri,
+    );
+    const base64 = typeof asset === 'object' ? asset?.base64 : '';
+    if ((!sourceUri && !base64) || !storageKey) {
+      return sourceUri || '';
+    }
+    try {
+      const RNFS = require('react-native-fs');
+      const userId = (await getStorageData('user_id')) || 'pending';
+      const previousUri = await getStorageData(storageKey);
+      const destination = `${RNFS.DocumentDirectoryPath}/${filePrefix}-${userId}-${Date.now()}.jpg`;
+      if (base64) {
+        await RNFS.writeFile(destination, base64, 'base64');
+      } else if (sourceUri.startsWith('content://')) {
+        const fileBase64 = await RNFS.readFile(sourceUri, 'base64');
+        await RNFS.writeFile(destination, fileBase64, 'base64');
+      } else {
+        await RNFS.copyFile(sourceUri.replace('file://', ''), destination);
+      }
+      const fileUri = `file://${destination}`;
+      await setStorageData(storageKey, fileUri);
+      if (previousUri && String(previousUri).startsWith('file://')) {
+        const previousPath = String(previousUri).replace('file://', '').split('?')[0];
+        if (previousPath !== destination && (await RNFS.exists(previousPath))) {
+          await RNFS.unlink(previousPath);
+        }
+      }
+      return fileUri;
+    } catch (error) {
+      console.log('Profile image local save failed:', error);
+      if (sourceUri) {
+        await setStorageData(storageKey, sourceUri);
+      }
+      return sourceUri;
+    }
+  };
+
+  persistFanCoverFile = async () => {
+    const sourceUri = this.resolveMediaUrl(this.state.coverPicData?.uri);
+    if (!sourceUri) {
+      return '';
+    }
+    const storageKey =
+      (await this.fanCoverStorageKey()) || 'pendingCoverPhoto';
+    const fileUri = await this.persistPickedImageFile(
+      this.state.coverPicData,
+      storageKey,
+      'fan-cover',
+    );
+    if (fileUri) {
+      this.setState({ coverPic: fileUri });
+    }
+    return fileUri;
+  };
+
+  persistSelectedProfileImage = async () => {
+    const pickedAsset = this.resolveMediaUrl(this.state.profilePicData?.uri)
+      ? this.state.profilePicData
+      : { uri: this.state.profilePic };
+    const sourceUri = this.resolveMediaUrl(pickedAsset?.uri);
+    if (!sourceUri && !pickedAsset?.base64) {
+      return '';
+    }
+    const storageKey =
+      (await this.fanProfilePhotoStorageKey()) || 'pendingProfilePhoto';
+    const fileUri = await this.persistPickedImageFile(
+      pickedAsset,
+      storageKey,
+      'fan-profile',
+    );
+    if (fileUri) {
+      this.setState({ profilePic: fileUri });
+      await setStorageData('user_profile_pic', fileUri);
+    }
+    return fileUri;
+  };
+
+  loadSavedFanCover = async (accountId?: string) => {
+    if (this.resolveMediaUrl(this.state.coverPicData?.uri)) {
+      return;
+    }
+    const userId = await getStorageData('user_id');
+    if (!userId || (accountId && String(accountId) !== String(userId))) {
+      return;
+    }
+    const storageKey = await this.fanCoverStorageKey();
+    const savedCover = storageKey ? await getStorageData(storageKey) : '';
+    const coverUri = this.resolveMediaUrl(savedCover);
+    if (!coverUri) {
+      return;
+    }
+    if (coverUri.startsWith('file://')) {
+      try {
+        const RNFS = require('react-native-fs');
+        const exists = await RNFS.exists(coverUri.replace('file://', '').split('?')[0]);
+        if (!exists) {
+          return;
+        }
+      } catch (_error) {
+        return;
+      }
+    }
+    this.setState({ coverPic: coverUri });
   };
 
   shouldUpdateBandDetails = () => {
@@ -2570,6 +2826,7 @@ export default class UserProfileBasicController extends BlockComponent<
           attributes?.official_website !== 'undefined'
             ? attributes?.official_website
             : '',
+        customLinks: this.normalizeCustomLinks(attributes),
         instagram:
           attributes?.social_media?.instagram !== 'undefined'
             ? this.parseInstagramUrl(attributes?.social_media?.instagram)
@@ -2607,13 +2864,30 @@ export default class UserProfileBasicController extends BlockComponent<
     );
   };
 
-  handleEditProfileAPIResponse = (responseJson: any) => {
+  handleEditProfileAPIResponse = async (responseJson: any) => {
     this.setState({ isLoading: false });
 
     if (responseJson.errors) {
       this.parseApiErrorResponse(responseJson);
     } else {
-      const phoneNumber = responseJson.data.attributes.phone_number;
+      const attributes = responseJson.data?.attributes || {};
+      console.log('FAN PROFILE SAVE RESPONSE photo:', attributes.photo);
+      console.log(
+        'FAN PROFILE SAVE RESPONSE cover_photo:',
+        attributes.cover_photo,
+      );
+      const serverCover =
+        this.resolveMediaUrl(attributes.photo) ||
+        this.resolveMediaUrl(attributes.cover_photo);
+      const storageKey = await this.fanCoverStorageKey();
+      const savedCover = storageKey ? await getStorageData(storageKey) : '';
+      if (serverCover && !String(savedCover).startsWith('file://')) {
+        if (storageKey) {
+          await setStorageData(storageKey, serverCover);
+        }
+        this.setState({ coverPic: serverCover });
+      }
+      const phoneNumber = attributes.phone_number;
       const userName = responseJson.data.attributes.first_name.trim();
       const countrycode =
         responseJson.data.attributes.country_code !== null
@@ -3269,6 +3543,139 @@ export default class UserProfileBasicController extends BlockComponent<
     this.setState({ showCameraGalleryPopup: true, selectedPic });
   };
 
+  getCustomLinksForSave = () => {
+    const links = Array.isArray(this.state.customLinks)
+      ? this.state.customLinks.map(link => ({ ...link }))
+      : [];
+    const title = (this.state.customUrlTitleDraft || '').trim();
+    const url = (this.state.customUrlDraft || '').trim();
+    if (!this.state.showCustomLinkForm || title === '' || url === '') {
+      return links;
+    }
+    const index = this.state.editingCustomLinkIndex;
+    const existing =
+      index !== null && index >= 0 && index < links.length ? links[index] : null;
+    const entry = {
+      ...(existing?.id !== undefined && existing?.id !== null
+        ? { id: existing.id }
+        : {}),
+      custom_url: url,
+      custom_url_title: title,
+    };
+    if (existing && index !== null) {
+      links[index] = entry;
+    } else {
+      links.push(entry);
+    }
+    return links;
+  };
+
+  normalizeCustomLinks = (attributes: any) => {
+    const raw = attributes?.custom_links;
+    if (Array.isArray(raw)) {
+      return raw
+        .map((item: any) => ({
+          id: item?.id,
+          custom_url: (item?.custom_url || '').toString().trim(),
+          custom_url_title: (item?.custom_url_title || '').toString().trim(),
+        }))
+        .filter(
+          (item: { custom_url: string; custom_url_title: string }) =>
+            item.custom_url !== '' || item.custom_url_title !== '',
+        );
+    }
+    const url = attributes?.custom_url;
+    const title = attributes?.custom_url_title;
+    if (url && url !== 'undefined') {
+      return [
+        {
+          custom_url: String(url).trim(),
+          custom_url_title:
+            title && title !== 'undefined' ? String(title).trim() : '',
+        },
+      ];
+    }
+    return [];
+  };
+
+  persistSavedProfileDisplay = async () => {
+    const stateName = this.getStateName();
+    const savedProfile = {
+      first_name: (this.state.firstName || '').trim(),
+      bio: (this.state.aboutUs || '').trim(),
+      address: this.state.address || '',
+      zip_code: this.state.zipCode || '',
+      official_website: this.state.website || '',
+      full_phone_number: this.state.phoneNumber || '',
+      phone_number: this.state.phoneNumber || '',
+      city: this.state.selectedCity || '',
+      state: stateName || this.state.selectedState || '',
+      title: this.state.title || '',
+      social_media: {
+        instagram: this.state.instagram || '',
+        facebook: this.state.facebook || '',
+        linkedin: this.state.linkedin || '',
+      },
+      custom_links: this.getCustomLinksForSave(),
+    };
+    await setStorageData(
+      'lastSavedProfileDisplay',
+      JSON.stringify(savedProfile),
+    );
+  };
+
+  syncAccountDisplayFields = async () => {
+    try {
+      const token = await getStorageData('authToken');
+      if (!token) {
+        return;
+      }
+      const stateName = this.getStateName();
+      const countryCode = this.getCountryCode();
+      const formData = new FormData();
+      formData.append('data[first_name]', (this.state.firstName || '').trim());
+      formData.append('data[address]', this.state.address || '');
+      formData.append('data[zip_code]', this.state.zipCode || '');
+      formData.append('data[full_phone_number]', this.state.phoneNumber || '');
+      formData.append('data[phone_number]', this.state.phoneNumber || '');
+      formData.append('data[city]', this.state.selectedCity || '');
+      formData.append('data[state]', stateName || '');
+      formData.append('data[country]', countryCode || '');
+      formData.append('data[bio]', (this.state.aboutUs || '').trim());
+      formData.append('data[title]', this.state.title || '');
+      formData.append('data[official_website]', this.state.website || '');
+      formData.append(
+        'data[social_media_attributes[instagram]]',
+        this.state.instagram || '',
+      );
+      formData.append(
+        'data[social_media_attributes[facebook]]',
+        this.state.facebook || '',
+      );
+      formData.append(
+        'data[social_media_attributes[linkedin]]',
+        this.state.linkedin || '',
+      );
+      const frameworkConfig = require('../../../framework/src/config');
+      const response = await fetch(
+        `${frameworkConfig.baseURL}/${configJSON.editProfileEndPoint}`,
+        {
+          method: configJSON.methodTypeApiPatchUserProfile,
+          headers: { token },
+          body: formData as any,
+        },
+      );
+      const responseText = await response.text();
+      console.log(
+        '📦 Account display sync:',
+        response.status,
+        responseText,
+      );
+    } catch (error) {
+      console.log('📦 Account display sync failed:', error);
+    }
+  };
+
   updateProfile = async () => {
     if (this.checkDataValidation()) {
       this.setState({ isLoading: true });
@@ -3353,6 +3760,21 @@ export default class UserProfileBasicController extends BlockComponent<
         this.state.profilePicData.uri !== null &&
         this.state.profilePicData.uri !== '' &&
         formData.append('data[profile_image]', profilePic as any);
+
+      await this.persistFanCoverFile();
+      const coverPic = {
+        uri: this.state.coverPicData.uri,
+        type: this.state.coverPicData.type || 'image/jpeg',
+        name: this.state.coverPicData.fileName || 'coverPic.jpg',
+      };
+      if (
+        this.state.coverPicData.uri !== undefined &&
+        this.state.coverPicData.uri !== null &&
+        this.state.coverPicData.uri !== ''
+      ) {
+        formData.append('data[photo]', coverPic as any);
+        formData.append('data[cover_photo]', coverPic as any);
+      }
 
       // Include rules and regulations texts (not IDs) if available
       // Use selectedRulesAndRegulationsTexts as the source of truth - it contains both API rules and custom rules
@@ -3654,6 +4076,7 @@ export default class UserProfileBasicController extends BlockComponent<
     const countryCode = this.getCountryCode();
 
     const website = this.state.website === null ? '' : this.state.website;
+    const customLinks = this.getCustomLinksForSave();
     const instagram = this.state.instagram === '' ? '' : this.state.instagram;
     const linkedin = this.state.linkedin === '' ? '' : this.state.linkedin;
     const facebook = this.state.facebook === '' ? '' : this.state.facebook;
@@ -3676,6 +4099,7 @@ export default class UserProfileBasicController extends BlockComponent<
     console.log('📦 profile[title]:', this.state.title);
     console.log('📦 profile[bio]:', this.state.aboutUs);
     console.log('📦 profile[official_website]:', website);
+    console.log('📦 profile[custom_links]:', customLinks);
     console.log('📦 profile[social_media_attributes[instagram]]:', instagram);
     console.log('📦 profile[social_media_attributes[linkedin]]:', linkedin);
     console.log('📦 profile[social_media_attributes[facebook]]:', facebook);
@@ -3707,6 +4131,16 @@ export default class UserProfileBasicController extends BlockComponent<
     formData.append('profile[title]', this.state.title);
     formData.append('profile[bio]', this.state.aboutUs.trim());
     formData.append('profile[official_website]', website);
+    customLinks.forEach(link => {
+      if (link.id !== undefined && link.id !== null && String(link.id) !== '') {
+        formData.append('profile[custom_links][][id]', String(link.id));
+      }
+      formData.append('profile[custom_links][][custom_url]', link.custom_url);
+      formData.append(
+        'profile[custom_links][][custom_url_title]',
+        link.custom_url_title,
+      );
+    });
     formData.append('profile[social_media_attributes[instagram]]', instagram);
     formData.append('profile[social_media_attributes[linkedin]]', linkedin);
     formData.append('profile[social_media_attributes[facebook]]', facebook);
@@ -3881,10 +4315,12 @@ export default class UserProfileBasicController extends BlockComponent<
       this.state.profilePicData.uri !== '' &&
       formData.append('profile[photo]', profilePic as any);
 
+    await this.persistSelectedProfileImage();
+    await this.persistFanCoverFile();
     const coverPic = {
       uri: this.state.coverPicData.uri,
-      type: 'image/jpeg',
-      name: 'coverPic.jpg',
+      type: this.state.coverPicData.type || 'image/jpeg',
+      name: this.state.coverPicData.fileName || 'coverPic.jpg',
     };
     this.state.coverPicData.uri !== undefined &&
       this.state.coverPicData.uri !== null &&
@@ -3894,11 +4330,16 @@ export default class UserProfileBasicController extends BlockComponent<
     return formData;
   };
 
-  createBandProfile = async () => {
+  createBandProfile = async (forceCreate: boolean = false) => {
     console.log('🔵 createBandProfile called');
+
+    if (!forceCreate) {
+      this.retriedCreateAfterMissingProfile = false;
+    }
 
     if (this.validateBandProfile()) {
       console.log('❌ Validation failed, returning early');
+      this.setState({ isLoading: false });
       return;
     }
 
@@ -3935,11 +4376,12 @@ export default class UserProfileBasicController extends BlockComponent<
         getName(MessageEnum.RestAPIRequestMessage),
       );
 
-      const isEditMode =
-        this.state.editMode ||
-        this.props.navigation?.state?.params?.editMode ||
-        (this.props as any).route?.params?.editMode ||
-        false;
+      const isEditMode = forceCreate
+        ? false
+        : this.state.editMode ||
+          this.props.navigation?.state?.params?.editMode ||
+          (this.props as any).route?.params?.editMode ||
+          false;
 
       console.log('Edit mode check', {
         isEditMode,
@@ -3968,9 +4410,19 @@ export default class UserProfileBasicController extends BlockComponent<
       const method = isEditMode
         ? configJSON.editBandProfileApiMethod
         : configJSON.createBandProfileApiMethod;
+      const frameworkConfig = require('../../../framework/src/config');
+      const saveProfileUrl = endpoint.startsWith('http')
+        ? endpoint
+        : `${frameworkConfig.baseURL}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+      this.lastSaveProfileEndpoint = saveProfileUrl;
+      this.lastSaveProfileMethod = method;
 
-      console.log('🌐 API Endpoint:', endpoint);
-      console.log('📤 API Method:', method);
+      console.log('📤 ========== SAVE PROFILE API REQUEST ==========');
+      console.log('📤 Method:', method);
+      console.log('📤 Endpoint:', endpoint);
+      console.log('📤 Full URL:', saveProfileUrl);
+      console.log('📤 Edit mode:', isEditMode);
+      console.log('📤 ==============================================');
 
       createBandProfileRequestMsg.addData(
         getName(MessageEnum.RestAPIResponceEndPointMessage),
@@ -4272,6 +4724,7 @@ export default class UserProfileBasicController extends BlockComponent<
     setTimeout(async () => {
       const cameraData: any = await launchCamera({
         mediaType: 'photo',
+        includeBase64: true,
         maxWidth: 500,
         maxHeight: 600,
         quality: 0.7,
@@ -4312,6 +4765,7 @@ export default class UserProfileBasicController extends BlockComponent<
     try {
       const galleryData: any = await launchImageLibrary({
         mediaType: 'photo',
+        includeBase64: true,
         maxWidth: 500,
         maxHeight: 600,
         quality: 0.7,

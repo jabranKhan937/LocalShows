@@ -33,6 +33,10 @@ exports.apiMethodTypeDelete = "DELETE";
 exports.pictureLikeEndpoint = "/bx_block_like/likes/create_post_like";
 exports.reportShowEndpoint = "/shows";
 exports.checkUnreadNotificationsEndpoint = "/account_block/check_unread_notifications";
+exports.createFollowApiEndpoint = "/bx_block_favourites/follows";
+exports.followerListEndPoint = "/bx_block_favourites/follows/follower_list";
+exports.userDetailEndPoint = "/account_block/show_user_profile?id=";
 exports.getStatesApiEndpoint = "/account_block/show_states?country_name=";
+exports.getCurrentStateCityAPIEndPoint = "/bx_block_search/search_state";
 exports.getUserSelectionEndPoint = "/bx_block_categories/band_artists/get_user_selection";
 // Customizable Area End

@@ -87,6 +87,7 @@ interface S {
   stateClicked: boolean;
   citiesList: string[];
   selectedCity: string;
+  loadingCityShows: boolean;
   cityClicked: boolean;
   stateError: string;
   cityError: string;
@@ -180,6 +181,7 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
   lastUserSearchToken: any = null;
   activeUserSearchIds: {[key: string]: number} = {};
   userSearchBuffer: any[] = [];
+  userSearchCache: any[] = [];
   // Customizable Area End
   constructor(props: Props) {
     super(props);
@@ -214,6 +216,7 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
       stateClicked: false,
       citiesList: [],
       selectedCity: '',
+      loadingCityShows: false,
       cityClicked: false,
       stateError: '',
       cityError: '',
@@ -528,6 +531,9 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
     if (apiRequestCallId && responseJson) {
       this.handleSuccessfulApiResponse(apiRequestCallId, responseJson);
     } else {
+      if (apiRequestCallId === this.getSearchShowAPICallId) {
+        this.setState({ loadingCityShows: false });
+      }
       this.parseApiErrorResponse(errorResponse);
     }
   };
@@ -656,6 +662,9 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
   };
 
   handleSearchApiResponse = (responseJson: any) => {
+    if (this.state.loadingCityShows) {
+      this.setState({ loadingCityShows: false });
+    }
     if (responseJson != null && !responseJson.errors) {
       const selectedStateObject = this.state.statesList.find(
         item => item.key === this.state.selectedState,
@@ -845,7 +854,12 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
   };
 
   onSelectState = (selectedState: string) => {
-    this.setState({ selectedState, selectedCity: '', citiesList: [] });
+    this.setState({
+      selectedState,
+      selectedCity: '',
+      citiesList: [],
+      loadingCityShows: false,
+    });
     this.getCitiesListAPI(selectedState);
   };
 
@@ -871,6 +885,7 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
       selectedState: '',
       selectedCity: '',
       citiesList: [],
+      loadingCityShows: false,
       wholeStateSelected: false,
       stateError: '',
       cityError: '',
@@ -887,6 +902,7 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
         wholeStateSelected: false,
         selectedCity: cityName,
         cityError: '',
+        loadingCityShows: true,
       },
       () => {
         this.getSearchShowAPI();
@@ -979,60 +995,64 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
   };
 
   getSearchShowAPI = async () => {
-    if (this.checkValidation()) {
-      const userId = await getStorageData('user_id');
-      const selectedStateObject = this.state.statesList.find(
-        item => item.key === this.state.selectedState,
-      );
-      const state = selectedStateObject ? selectedStateObject.name : '';
-
-      const city = this.state.wholeStateSelected ? '' : this.state.selectedCity;
-
-      const header = {
-        'Content-Type': configJSON.searchApiContentType,
-      };
-      const requestMessage = new Message(
-        getName(MessageEnum.RestAPIRequestMessage),
-      );
-
-      this.getSearchShowAPICallId = requestMessage.messageId;
-
-      requestMessage.addData(
-        getName(MessageEnum.RestAPIResponceEndPointMessage),
-        configJSON.getSearchShowEndpoint +
-          `${encodeURIComponent(state)}&city=${encodeURIComponent(
-            city,
-          )}&whole_state=${
-            this.state.wholeStateSelected
-          }&query=${encodeURIComponent(
-            (this.state.searchText ?? '').trim(),
-          )}&account_id=${userId ?? ''}`,
-      );
-
-      console.log('[Search] Search API request payload', {
-        mode: 'shows_by_state',
-        endpoint: configJSON.getSearchShowEndpoint,
-        payload: {
-          state,
-          city,
-          whole_state: this.state.wholeStateSelected,
-          query: (this.state.searchText ?? '').trim(),
-          account_id: userId ?? '',
-        },
-      });
-
-      requestMessage.addData(
-        getName(MessageEnum.RestAPIRequestHeaderMessage),
-        JSON.stringify(header),
-      );
-
-      requestMessage.addData(
-        getName(MessageEnum.RestAPIRequestMethodMessage),
-        configJSON.httpGetMethod,
-      );
-
-      runEngine.sendMessage(requestMessage.id, requestMessage);
+    if (!this.checkValidation()) {
+      if (this.state.loadingCityShows) {
+        this.setState({ loadingCityShows: false });
+      }
+      return;
     }
+    const userId = await getStorageData('user_id');
+    const selectedStateObject = this.state.statesList.find(
+      item => item.key === this.state.selectedState,
+    );
+    const state = selectedStateObject ? selectedStateObject.name : '';
+
+    const city = this.state.wholeStateSelected ? '' : this.state.selectedCity;
+
+    const header = {
+      'Content-Type': configJSON.searchApiContentType,
+    };
+    const requestMessage = new Message(
+      getName(MessageEnum.RestAPIRequestMessage),
+    );
+
+    this.getSearchShowAPICallId = requestMessage.messageId;
+
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIResponceEndPointMessage),
+      configJSON.getSearchShowEndpoint +
+        `${encodeURIComponent(state)}&city=${encodeURIComponent(
+          city,
+        )}&whole_state=${
+          this.state.wholeStateSelected
+        }&query=${encodeURIComponent(
+          (this.state.searchText ?? '').trim(),
+        )}&account_id=${userId ?? ''}`,
+    );
+
+    console.log('[Search] Search API request payload', {
+      mode: 'shows_by_state',
+      endpoint: configJSON.getSearchShowEndpoint,
+      payload: {
+        state,
+        city,
+        whole_state: this.state.wholeStateSelected,
+        query: (this.state.searchText ?? '').trim(),
+        account_id: userId ?? '',
+      },
+    });
+
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIRequestHeaderMessage),
+      JSON.stringify(header),
+    );
+
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIRequestMethodMessage),
+      configJSON.httpGetMethod,
+    );
+
+    runEngine.sendMessage(requestMessage.id, requestMessage);
   };
 
   openGoogleMaps = (data: any) => {
@@ -1195,15 +1215,32 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
   runLiveSearch = async () => {
     try {
       if (this.isPeopleSearchTab()) {
-        this.setState({ LoadingUsers: true, NoUserFound: false });
+        const query = (this.state.searchText || '').trim();
+        this.setState({
+          LoadingUsers: true,
+          NoUserFound: false,
+          UserList: this.cachedUsersForQuery(),
+        });
         const token = await getStorageData('authToken');
-        this.getSearchUserList(this.state.searchText, token);
+        if ((this.state.searchText || '').trim() !== query) {
+          return;
+        }
+        this.getSearchUserList(query, token);
         return;
       }
       if (this.isAllSearchTab() && this.hasSearchQuery()) {
-        const token = await getStorageData('authToken');
-        this.getSearchUserList(this.state.searchText, token);
+        const query = (this.state.searchText || '').trim();
+        this.setState({
+          LoadingUsers: true,
+          NoUserFound: false,
+          UserList: this.cachedUsersForQuery(),
+        });
         this.searchAllShows();
+        const token = await getStorageData('authToken');
+        if ((this.state.searchText || '').trim() !== query) {
+          return;
+        }
+        this.getSearchUserList(query, token);
         return;
       }
       if (this.isShowsSearchTab() && this.hasSearchQuery()) {
@@ -2275,7 +2312,11 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
     this.userSearchUsedAccountType = accountTypes.length > 0;
     this.activeUserSearchIds = {};
     this.userSearchBuffer = [];
-    this.setState({ LoadingUsers: true, UserList: [], NoUserFound: false });
+    this.setState({
+      LoadingUsers: true,
+      UserList: this.cachedUsersForQuery(),
+      NoUserFound: false,
+    });
 
     const requests = accountTypes.length > 0 ? accountTypes : [''];
     requests.forEach(accountType => {
@@ -2363,9 +2404,40 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
       id => this.activeUserSearchIds[id] === this.userSearchGeneration,
     );
     if (stillPending) {
+      this.publishPartialUserSearch();
       return;
     }
     this.handleSearchUserAPIResponse(this.userSearchBuffer);
+  };
+
+  cachedUsersForQuery = () => {
+    return this.filterUsersForSearch(this.userSearchCache);
+  };
+
+  mergeUserSearchCache = (users: any[]) => {
+    this.userSearchCache = this.mergeSearchUsers(this.userSearchCache, users);
+  };
+
+  publishPartialUserSearch = () => {
+    const fromApi = this.filterUsersForSearch(this.userSearchBuffer);
+    if (fromApi.length === 0) {
+      return;
+    }
+    this.mergeUserSearchCache(fromApi);
+    const visibleUsers = this.mergeSearchUsers(
+      this.cachedUsersForQuery(),
+      fromApi,
+    );
+    this.setState(
+      {
+        NoUserFound: false,
+        UserList: visibleUsers,
+        LoadingUsers: true,
+      },
+      () => {
+        this.applyCatalogShowResults();
+      },
+    );
   };
 
   handleSearchFollowandUnfollowAPIResponse = (responseJSONData: any) => {
@@ -2398,9 +2470,25 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
     }
 
     if (visibleUsers.length <= 0) {
+      const cachedUsers = this.cachedUsersForQuery();
+      if (cachedUsers.length > 0) {
+        this.setState(
+          {
+            NoUserFound: false,
+            LoadingUsers: false,
+            UserList: cachedUsers,
+          },
+          () => {
+            this.applyCatalogShowResults();
+          },
+        );
+        return;
+      }
       this.setState({ NoUserFound: true, LoadingUsers: false, UserList: [] });
       return;
     }
+
+    this.mergeUserSearchCache(visibleUsers);
 
     this.venueProfileInFlight = {};
     this.setState(

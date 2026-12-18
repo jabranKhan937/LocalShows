@@ -3,6 +3,7 @@ import React from 'react';
 import {
   View,
   Text,
+  TextInput,
   TouchableOpacity,
   FlatList,
   StatusBar,
@@ -37,6 +38,37 @@ export default class HotVenuesAllScreen extends AllEventScreen {
 
   getAllHotVenues = () => {
     return this.getHotVenues();
+  };
+
+  handleVenueSearchChange = (text: string) => {
+    this.setState({ venueSearchText: text });
+  };
+
+  clearVenueSearch = () => {
+    this.setState({ venueSearchText: '' });
+  };
+
+  getVisibleVenues = () => {
+    const venues = this.getAllHotVenues();
+    const query = this.state.venueSearchText.trim().toLowerCase();
+    if (!query) {
+      return venues;
+    }
+    return venues.filter(venue => {
+      const name = String(venue?.name || '').toLowerCase();
+      const city = String(venue?.city || '').toLowerCase();
+      return name.includes(query) || city.includes(query);
+    });
+  };
+
+  isWaitingForVenues = () => {
+    return (
+      this.state.venueSearchText.trim() === '' &&
+      this.getAllHotVenues().length === 0 &&
+      (!Array.isArray(this.state.hotVenues) ||
+        this.state.hotVenues.length === 0) &&
+      this.getDiscoveryShows().length === 0
+    );
   };
 
   renderAllVenueThumb = (venue: {
@@ -99,13 +131,28 @@ export default class HotVenuesAllScreen extends AllEventScreen {
     );
   };
 
+  renderAllVenuesEmpty = () => {
+    if (this.isWaitingForVenues()) {
+      return (
+        <ActivityIndicator
+          testID="allVenuesLoading"
+          size="large"
+          color={this.getHomeTheme().primary}
+          style={{ marginTop: 48 }}
+        />
+      );
+    }
+    const query = this.state.venueSearchText.trim();
+    return (
+      <Text testID="allVenuesEmpty" style={this.styles.artistAllEmpty}>
+        {query ? 'No venues match your search' : 'No venues found'}
+      </Text>
+    );
+  };
+
   render() {
-    const venues = this.getAllHotVenues();
-    const waitingForVenues =
-      venues.length === 0 &&
-      (!Array.isArray(this.state.hotVenues) ||
-        this.state.hotVenues.length === 0) &&
-      this.getDiscoveryShows().length === 0;
+    const venues = this.getVisibleVenues();
+    const searchQuery = this.state.venueSearchText;
     return (
       <SafeAreaView
         style={this.styles.container}
@@ -126,6 +173,30 @@ export default class HotVenuesAllScreen extends AllEventScreen {
           <Text style={this.styles.artistAllHeaderTitle}>HOT VENUES</Text>
           <View style={this.styles.artistAllBackButton} />
         </View>
+        <View style={this.styles.artistAllSearchWrap}>
+          <Icon name="search" size={16} color={this.getHomeTheme().muted} />
+          <TextInput
+            testID="allVenuesSearch"
+            style={this.styles.artistAllSearchInput}
+            placeholder="Search venues"
+            placeholderTextColor={this.getHomeTheme().muted}
+            value={searchQuery}
+            onChangeText={this.handleVenueSearchChange}
+            returnKeyType="search"
+            autoCorrect={false}
+            autoCapitalize="none"
+          />
+          {searchQuery.trim() !== '' ? (
+            <TouchableOpacity
+              testID="allVenuesSearchClear"
+              style={this.styles.artistAllSearchClear}
+              onPress={this.clearVenueSearch}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Icon name="x" size={16} color={this.getHomeTheme().muted} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
         <FlatList
           testID="allVenuesList"
           data={venues}
@@ -137,18 +208,8 @@ export default class HotVenuesAllScreen extends AllEventScreen {
           renderItem={this.renderAllVenueRow}
           contentContainerStyle={this.styles.artistAllListContent}
           showsVerticalScrollIndicator={false}
-          ListEmptyComponent={
-            waitingForVenues ? (
-              <ActivityIndicator
-                testID="allVenuesLoading"
-                size="large"
-                color={this.getHomeTheme().primary}
-                style={{ marginTop: 48 }}
-              />
-            ) : (
-              <Text style={this.styles.artistAllEmpty}>No venues found</Text>
-            )
-          }
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={this.renderAllVenuesEmpty}
         />
         {this.renderLoginModal()}
       </SafeAreaView>

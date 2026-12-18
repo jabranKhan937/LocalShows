@@ -22,6 +22,7 @@ import {
 } from '../../utilities/src/Colors';
 import {
   Alert,
+  AppState,
   BackHandler,
   DeviceEventEmitter,
   InteractionManager,
@@ -162,7 +163,7 @@ let homeFeedEventsCache: HomeFeedEventsCache | null = null;
 /** Full band/artist directory from all_band_artists, shared across home and See all. */
 let allBandsListCache: any[] = [];
 import Geocoder from 'react-native-geocoding';
-import { check, PERMISSIONS } from 'react-native-permissions';
+import { check, PERMISSIONS, request, RESULTS } from 'react-native-permissions';
 import _ from 'lodash';
 import VersionCheck from 'react-native-version-check';
 export const baseURL = require('../../../framework/src/config.js').baseURL;
@@ -226,6 +227,8 @@ interface S {
   categoriesList: any[];
   selectedFilterIndex: number;
   searchText: string;
+  artistSearchText: string;
+  venueSearchText: string;
   showMenu: boolean;
   showComments: boolean;
   commentText: string;
@@ -261,14 +264,23 @@ interface S {
   selectedSortBy: string;
   sortClicked: boolean;
   hotVenues: any[];
-  /** US state / region name from reverse geocode of the device location (shown in state dropdown). */
+  /** Region name from reverse geocode of the device location (any country). */
   currentLocationState: string;
+  /** States for the country where the device is, from the states API. */
+  locationAreaStates: string[];
   forceUpdateRequired: boolean;
   forceUpdateStoreUrl: string;
   isDarkMode: boolean;
   visibleShowsCount: number;
   guestSignupBannerDismissed: boolean;
   showHeroImageModal: boolean;
+  venueFollowing: boolean;
+  venueFollowsMe: boolean;
+  venueFollowLoading: boolean;
+  venueCreatorProfileImage: string;
+  lineupFollowingMap: Record<string, boolean>;
+  lineupFollowsMeMap: Record<string, boolean>;
+  lineupFollowLoadingMap: Record<string, boolean>;
   // Customizable Area End
 }
 
@@ -285,6 +297,8 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
   getHotVenuesApiCallId: any;
   lastHotVenuesApiUrl: string = '';
   postLikeDislikeEventApiCallId: any;
+  pendingListLikes: Record<string, { eventId: string; version: number }> = {};
+  likeRequestVersion: Record<string, number> = {};
   getEventDetailApiCallID: any;
   addEventToCalendarAPICallID: any;
   removeEventFromCalendarAPICallID: any;
@@ -296,6 +310,13 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
   getChatListApiCallId: any;
   reportShowApiCallId: any;
   checkUnreadNotificationsApiCallId: any;
+  venueFollowApiCallId: any;
+  venueFollowStatusApiCallId: any;
+  venueFollowerListApiCallId: any;
+  venueFollowRevertTo: boolean = false;
+  venueFollowRequestInFlight: boolean = false;
+  lineupFollowStatusCallIds: Record<string, string> = {};
+  lineupFollowCallIds: Record<string, { accountId: string; revertTo: boolean }> = {};
   globalWebSocket?: WebSocket = undefined;
   isComponentMounted: boolean = false;
   navigationListeners: any[] = [];
@@ -312,8 +333,10 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
   /** True after the device location has been applied as the default state. */
   defaultLocationStateApplied = false;
   locationStateRequestStarted = false;
-  /** Set only after a logged-in user is confirmed, before reading device location. */
+  /** Set before reading device location so the resolved state can become the dropdown default. */
   locationDefaultForLoggedInUser = false;
+  /** True while the dropdown default came from stored install location and live GPS may still replace it. */
+  selectedStateCameFromStoredLocation = false;
   // Customizable Area End
   constructor(props: Props) {
     super(props);
@@ -347,6 +370,8 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
       categoriesList: [],
       selectedFilterIndex: 0,
       searchText: '',
+      artistSearchText: '',
+      venueSearchText: '',
       showMenu: false,
       showComments: false,
       commentText: '',
@@ -383,12 +408,20 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
       sortClicked: false,
       hotVenues: [],
       currentLocationState: '',
+      locationAreaStates: [],
       forceUpdateRequired: false,
       forceUpdateStoreUrl: '',
       isDarkMode: true,
       visibleShowsCount: HOME_FEED_PAGE_SIZE,
       guestSignupBannerDismissed: false,
       showHeroImageModal: false,
+      venueFollowing: false,
+      venueFollowsMe: false,
+      venueFollowLoading: false,
+      venueCreatorProfileImage: '',
+      lineupFollowingMap: {},
+      lineupFollowsMeMap: {},
+      lineupFollowLoadingMap: {},
       // Customizable Area End
     };
 
@@ -539,6 +572,12 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
       detailsLoadError: null,
       eventDetail: {},
       commentsList: [],
+      venueCreatorProfileImage: '',
+      venueFollowing: false,
+      venueFollowsMe: false,
+      lineupFollowingMap: {},
+      lineupFollowsMeMap: {},
+      lineupFollowLoadingMap: {},
     });
   };
 
@@ -1241,6 +1280,22 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
         this.handleReportShowApiResponse(message);
       } else if (apiRequestCallId === this.checkUnreadNotificationsApiCallId) {
         this.handleUnreadNotificationsApiResponse(message);
+      } else if (apiRequestCallId === this.venueFollowApiCallId) {
+        this.handleVenueFollowApiResponse(message);
+      } else if (apiRequestCallId === this.venueFollowStatusApiCallId) {
+        this.handleVenueFollowStatusApiResponse(message);
+      } else if (apiRequestCallId === this.venueFollowerListApiCallId) {
+        this.handleVenueFollowerListApiResponse(message);
+      } else if (this.lineupFollowStatusCallIds[apiRequestCallId]) {
+        this.handleLineupFollowStatusApiResponse(
+          message,
+          this.lineupFollowStatusCallIds[apiRequestCallId],
+        );
+        delete this.lineupFollowStatusCallIds[apiRequestCallId];
+      } else if (this.lineupFollowCallIds[apiRequestCallId]) {
+        const meta = this.lineupFollowCallIds[apiRequestCallId];
+        delete this.lineupFollowCallIds[apiRequestCallId];
+        this.handleLineupFollowApiResponse(message, meta);
       }
     } else if (
       getName(MessageEnum.RestAPIResponceErrorMessage) === message.id
@@ -1272,6 +1327,7 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
           reportError: 'Failed to submit report. Please try again later.',
         });
       } else if (apiRequestCallId === this.postLikeDislikeEventApiCallId) {
+        this.revertOptimisticListLike(apiRequestCallId);
         if (this.isEventDetailScreen()) {
           this.safeSetState({ detailsLoading: false });
         }
@@ -1293,6 +1349,32 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
         } else {
           this.setState({ detailsLoading: false });
         }
+      } else if (apiRequestCallId === this.venueFollowApiCallId) {
+        this.venueFollowRequestInFlight = false;
+        const accountId = this.getVenueAccountId();
+        this.setState(prevState =>
+          this.withSharedFollowState(prevState, accountId, this.venueFollowRevertTo, {
+            venueFollowLoading: false,
+            lineupFollowLoadingMap: {
+              ...prevState.lineupFollowLoadingMap,
+              ...(accountId ? { [accountId]: false } : {}),
+            },
+          }),
+        );
+      } else if (this.lineupFollowCallIds[apiRequestCallId]) {
+        const meta = this.lineupFollowCallIds[apiRequestCallId];
+        delete this.lineupFollowCallIds[apiRequestCallId];
+        this.setState(prevState =>
+          this.withSharedFollowState(prevState, meta.accountId, meta.revertTo, {
+            lineupFollowLoadingMap: {
+              ...prevState.lineupFollowLoadingMap,
+              [meta.accountId]: false,
+            },
+            ...(this.isSameAsVenueAccount(meta.accountId)
+              ? { venueFollowLoading: false }
+              : {}),
+          }),
+        );
       }
     }
   };
@@ -1663,8 +1745,8 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
     if (Array.isArray(data) && data.length !== 0) {
       const regions = data[0];
       if (!regions || typeof regions !== 'object') {
-        const stateNameList = await this.mergeFanProfileStatesIntoList(
-          this.sortStateName(['All']),
+        const stateNameList = this.keepShownStateNames(
+          await this.mergeFanProfileStatesIntoList(this.sortStateName(['All'])),
         );
         this.setState(
           {
@@ -1689,7 +1771,9 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
       const stateList = await this.getStateList(regions);
       console.log('[renderStates] stateNameList from getStateList:', stateList);
       const newData = this.getTransformedData(regions);
-      const filteredStateList = stateList.filter(e => e !== '');
+      const filteredStateList = this.keepShownStateNames(
+        stateList.filter(e => e !== ''),
+      );
       const { selectedState } = this.state;
       const filteredEventList =
         selectedState && selectedState !== 'All'
@@ -1717,8 +1801,8 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
       );
     } else {
       // Clear the events list when no events are found for the selected category
-      const stateNameList = await this.mergeFanProfileStatesIntoList(
-        this.sortStateName(['All']),
+      const stateNameList = this.keepShownStateNames(
+        await this.mergeFanProfileStatesIntoList(this.sortStateName(['All'])),
       );
       this.setState(
         {
@@ -1834,6 +1918,23 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
       return a.localeCompare(b);
     });
     return unique;
+  };
+
+  /**
+   * US names stay on the canonical list. Any other region from the device
+   * location, such as a province in Pakistan, is kept as the geocoder wrote it.
+   */
+  normalizeDropdownStateName = (value: string): string | null => {
+    const trimmed = value.trim();
+    if (
+      !trimmed ||
+      trimmed === 'All' ||
+      trimmed.toLowerCase() === 'null' ||
+      trimmed.toLowerCase() === 'undefined'
+    ) {
+      return null;
+    }
+    return this.matchUsStateName(trimmed) ?? trimmed;
   };
 
   /** Map a geocoder or profile value onto one of the US state names. */
@@ -1993,9 +2094,14 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
     const responseJson = message.getData(
       getName(MessageEnum.RestAPIResponceSuccessMessage),
     );
+    const callId = message.getData(
+      getName(MessageEnum.RestAPIResponceDataMessage),
+    );
 
     if (responseJson != null && !responseJson.errors) {
-      if (this.state.from === 'list') {
+      if (this.pendingListLikes[callId]) {
+        delete this.pendingListLikes[callId];
+      } else if (this.state.from === 'list') {
         this.updateEventList();
       } else if (this.state.from === 'detail') {
         this.updateEventDetail();
@@ -2004,6 +2110,7 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
         this.safeSetState({ detailsLoading: false });
       }
     } else {
+      this.revertOptimisticListLike(callId);
       if (this.isEventDetailScreen()) {
         this.safeSetState({ detailsLoading: false });
       }
@@ -2011,22 +2118,67 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
     }
   };
 
-  updateEventList = () => {
-    const mockEventList = this.state.authenticatedEventsList.map(event => {
-      return {
-        ...event,
-        shows: (Array.isArray(event.shows) ? event.shows : []).map(
-          (show: any) => {
-            if (show.id === this.state.selectedEventId) {
-              return this.updateShowLike(show);
-            }
-            return show;
-          },
-        ),
-      };
-    });
+  toggleLikeInEventGroups = (groups: any[], eventId: string) => {
+    if (!Array.isArray(groups)) {
+      return [];
+    }
+    const targetId = String(eventId);
+    return groups.map(event => ({
+      ...event,
+      shows: (Array.isArray(event?.shows) ? event.shows : []).map(
+        (show: any) => {
+          if (show && String(show.id) === targetId) {
+            return this.updateShowLike(show);
+          }
+          return show;
+        },
+      ),
+    }));
+  };
 
-    this.setState({ authenticatedEventsList: mockEventList });
+  applyShowLikeToggle = (eventId: string) => {
+    this.setState(
+      prevState => {
+        const authenticatedEventsList = this.toggleLikeInEventGroups(
+          prevState.authenticatedEventsList,
+          eventId,
+        );
+        const filteredEventList =
+          prevState.filteredEventList === prevState.authenticatedEventsList
+            ? authenticatedEventsList
+            : this.toggleLikeInEventGroups(
+                prevState.filteredEventList,
+                eventId,
+              );
+        return { authenticatedEventsList, filteredEventList };
+      },
+      () => {
+        if (!homeFeedEventsCache) {
+          return;
+        }
+        this.saveHomeFeedEventsCache({
+          ...homeFeedEventsCache,
+          authenticatedEventsList: this.state.authenticatedEventsList,
+          filteredEventList: this.state.filteredEventList,
+        });
+      },
+    );
+  };
+
+  revertOptimisticListLike = (callId: string) => {
+    const pending = callId ? this.pendingListLikes[callId] : undefined;
+    if (!pending) {
+      return;
+    }
+    delete this.pendingListLikes[callId];
+    if (this.likeRequestVersion[pending.eventId] !== pending.version) {
+      return;
+    }
+    this.applyShowLikeToggle(pending.eventId);
+  };
+
+  updateEventList = () => {
+    this.applyShowLikeToggle(this.state.selectedEventId);
   };
 
   updateEventDetail = () => {
@@ -2052,10 +2204,13 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
   };
 
   updateShowLike = (show: any) => {
+    const wasLiked = Boolean(show.like_by_me);
+    const parsedCount = parseInt(show.likes_count, 10);
+    const likesCount = Number.isNaN(parsedCount) ? 0 : parsedCount;
     return {
       ...show,
-      like_by_me: !show.like_by_me,
-      likes_count: parseInt(show.likes_count) + (show.like_by_me ? -1 : 1),
+      like_by_me: !wasLiked,
+      likes_count: wasLiked ? Math.max(0, likesCount - 1) : likesCount + 1,
     };
   };
 
@@ -2070,7 +2225,41 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
           ? response.data.data
           : [];
       allBandsListCache = list;
-      this.setState({ allBandsList: list });
+      this.setState(
+        prevState => {
+          const existingLineups = prevState.eventDetail?.attributes?.line_ups;
+          if (!Array.isArray(existingLineups) || existingLineups.length === 0) {
+            return { allBandsList: list } as any;
+          }
+          const updatedLineups = existingLineups.map((entry: any) => {
+            const name = this.lineupDisplayName(entry);
+            return (
+              this.findLineupBand(name, list) || {
+                id: null,
+                first_name: name,
+                email: '',
+                created_at: '',
+                role_id: 9,
+              }
+            );
+          });
+          return {
+            allBandsList: list,
+            eventDetail: {
+              ...prevState.eventDetail,
+              attributes: {
+                ...prevState.eventDetail.attributes,
+                line_ups: updatedLineups,
+              },
+            },
+          } as any;
+        },
+        () => {
+          if (this.isEventDetailScreen()) {
+            this.loadLineupFollowStatuses();
+          }
+        },
+      );
     } else {
       this.setState({ isLoading: false });
     }
@@ -2111,15 +2300,28 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
         if (!result?.attributes) {
           throw new Error('Invalid event detail response');
         }
+        this.venueFollowRequestInFlight = false;
         this.setState(
           {
             eventDetail: result,
             isLoading: false,
             detailsLoading: false,
             detailsLoadError: null,
+            venueFollowing: this.readVenueFollowingFlag(result.attributes),
+            venueFollowsMe: this.readVenueFollowsMeFlag(result.attributes),
+            venueFollowLoading: false,
+            lineupFollowingMap: this.lineupFollowMapSeededFromVenue(
+              result.attributes,
+              this.readVenueFollowingFlag(result.attributes),
+            ),
+            venueCreatorProfileImage: this.readCreatorProfileImage(
+              result.attributes?.event_creator,
+            ),
           },
           () => {
             this.prefetchDetailComments(result);
+            this.loadVenueFollowStatus();
+            this.loadLineupFollowStatuses();
           },
         );
       } catch {
@@ -2140,14 +2342,24 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
     const rawLineups = Array.isArray(attributes.line_ups)
       ? attributes.line_ups
       : [];
+    const bandsSource = this.getAllBandsListRecords();
     const line_ups = rawLineups.map((lineupName: any) => {
-      const band = this.state.allBandsList.find(
-        band => band.first_name === lineupName,
-      );
+      const targetName = this.lineupDisplayName(lineupName);
+      const creatorId = this.preferredLineupAccountId(targetName, attributes);
+      if (
+        lineupName &&
+        typeof lineupName === 'object' &&
+        lineupName.id != null &&
+        lineupName.id !== '' &&
+        (!creatorId || String(lineupName.id) === creatorId)
+      ) {
+        return lineupName;
+      }
       return (
-        band || {
-          id: null,
-          first_name: lineupName,
+        this.findLineupBand(targetName, bandsSource, attributes) || {
+          id: creatorId || null,
+          first_name: targetName,
+          account_id: creatorId || null,
           email: '',
           created_at: '',
           role_id: 9,
@@ -2176,6 +2388,8 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
         this.getUnreadNotificationsCount();
         if (this.isEventDetailScreen() && this.state.eventDetail?.attributes) {
           this.prefetchDetailComments(this.state.eventDetail);
+          this.loadVenueFollowStatus();
+          this.loadLineupFollowStatuses();
         }
       },
     );
@@ -2369,51 +2583,261 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
     return false;
   };
 
+  readStateNameFromSearchResponse = (json: any): string => {
+    const candidates = [
+      json?.state,
+      json?.data?.state,
+      json?.data?.attributes?.state,
+    ];
+    for (const value of candidates) {
+      if (typeof value === 'string' && value.trim()) {
+        return value.trim();
+      }
+    }
+    return '';
+  };
+
+  /** Backend reverse-geocode used at install (`/bx_block_search/search_state`). */
+  fetchDeviceStateFromBackend = async (
+    latitude: number,
+    longitude: number,
+  ): Promise<string> => {
+    const url = `${baseURL}${configJSON.getCurrentStateCityAPIEndPoint}?lat=${encodeURIComponent(
+      String(latitude),
+    )}&long=${encodeURIComponent(String(longitude))}`;
+    console.log('[renderStates] search_state API:', url);
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'Content-Type': configJSON.validationApiContentType,
+      },
+    });
+    const json = await res.json().catch(() => ({}));
+    console.log('[renderStates] search_state response:', json);
+    return this.readStateNameFromSearchResponse(json);
+  };
+
+  fetchDeviceStateFromGeocoder = async (
+    latitude: number,
+    longitude: number,
+  ): Promise<string> => {
+    if (!Geocoder.isInit()) {
+      Geocoder.init('AIzaSyAQu429K52drmir9450TvUYcy82ZL3QQ9I');
+    }
+    const json = await Geocoder.from(latitude, longitude);
+    if (json.status !== 'OK' || !json.results?.[0]?.address_components) {
+      return '';
+    }
+    const components = json.results[0].address_components;
+    const stateComp = components.find((c: { types: string[] }) =>
+      c.types.includes('administrative_area_level_1'),
+    );
+    const localityComp = components.find((c: { types: string[] }) =>
+      c.types.includes('locality'),
+    );
+    return (stateComp?.long_name || localityComp?.long_name || '').trim();
+  };
+
   /**
-   * Reverse-geocode device coordinates so the state filter dropdown can list
-   * the user's current location state alongside API / event states.
+   * Turn device coordinates into a state name and select it in the dropdown.
+   * Works for any country. The existing API state list is kept.
    */
   resolveCurrentLocationStateForDropdown = async (
     latitude: number,
     longitude: number,
   ) => {
     try {
-      if (!Geocoder.isInit()) {
-        Geocoder.init('AIzaSyAQu429K52drmir9450TvUYcy82ZL3QQ9I');
+      let stateName = '';
+      try {
+        stateName = await this.fetchDeviceStateFromBackend(latitude, longitude);
+      } catch (_error) {
+        stateName = '';
       }
-      const json = await Geocoder.from(latitude, longitude);
-      if (json.status !== 'OK' || !json.results?.[0]?.address_components) {
-        return;
+      if (!stateName) {
+        try {
+          stateName = await this.fetchDeviceStateFromGeocoder(latitude, longitude);
+        } catch (_error) {
+          stateName = '';
+        }
       }
-      const components = json.results[0].address_components;
-      const countryComp = components.find((c: { types: string[] }) =>
-        c.types.includes('country'),
-      );
-      const countryCode = (countryComp?.short_name || countryComp?.long_name || '')
-        .trim()
-        .toUpperCase();
-      const stateComp = components.find((c: { types: string[] }) =>
-        c.types.includes('administrative_area_level_1'),
-      );
-      const stateName = stateComp?.long_name?.trim();
       if (!stateName || !this.isComponentMounted) {
+        console.log('[renderStates] no state resolved from location');
+        this.finishLocationStateRequest();
         return;
       }
-      const isUnitedStates =
-        countryCode === '' || countryCode === 'US' || countryCode === 'UNITED STATES';
-      if (!isUnitedStates) {
-        this.defaultLocationStateApplied = true;
-        return;
-      }
+      this.locationStateRequestStarted = false;
+      console.log('[renderStates] device location state:', stateName);
       this.applyResolvedLocationState(stateName);
     } catch (_err) {
-      this.locationStateRequestStarted = false;
+      this.finishLocationStateRequest();
     }
   };
 
   /**
-   * Read the device location only to choose the Shows in state.
-   * The home feed still loads through the existing state filter, not lat/long.
+   * Keep states already shown in the dropdown when a later events response
+   * is shorter, such as a feed filtered to the current location.
+   */
+  keepShownStateNames = (next: string[]): string[] => {
+    const previous = Array.isArray(this.state.stateNameList)
+      ? this.state.stateNameList
+      : [];
+    return this.sortStateName(
+      [...previous, ...next].filter(
+        name => typeof name === 'string' && name.trim() !== '',
+      ),
+    );
+  };
+
+  /**
+   * Location captured at install/signup (`state`, `user_state`) or the last
+   * GPS state on this device. Used so the area dropdown does not stay on All.
+   */
+  readDefaultLocationState = async (): Promise<string> => {
+    const keys = ['device_location_state', 'state', 'user_state'];
+    for (const key of keys) {
+      const raw = await getStorageData(key);
+      if (typeof raw !== 'string') {
+        continue;
+      }
+      const trimmed = raw.trim();
+      if (!trimmed || trimmed === 'null' || trimmed === 'undefined') {
+        continue;
+      }
+      const matched = this.normalizeDropdownStateName(trimmed);
+      if (matched) {
+        return matched;
+      }
+    }
+    return '';
+  };
+
+  /**
+   * Ask for location once, then read the device position.
+   * Android must not use the fused provider: play-services-location crashes
+   * RNFusedLocation (IncompatibleClassChangeError) on the home screen.
+   */
+  requestHomeLocationPermission = async (): Promise<boolean> => {
+    try {
+      if (Platform.OS === 'ios') {
+        const current = await check(PERMISSIONS.IOS.LOCATION_WHEN_IN_USE);
+        if (current === RESULTS.GRANTED || current === RESULTS.LIMITED) {
+          return true;
+        }
+        if (current === RESULTS.BLOCKED || current === RESULTS.UNAVAILABLE) {
+          return false;
+        }
+        const next = await request(PERMISSIONS.IOS.LOCATION_WHEN_IN_USE);
+        return next === RESULTS.GRANTED || next === RESULTS.LIMITED;
+      }
+      if (Platform.OS === 'android') {
+        const fine = PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION;
+        const coarse = PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION;
+        const alreadyGranted =
+          (await PermissionsAndroid.check(fine)) ||
+          (await PermissionsAndroid.check(coarse));
+        if (alreadyGranted) {
+          return true;
+        }
+        const status = await PermissionsAndroid.request(fine);
+        if (status === PermissionsAndroid.RESULTS.GRANTED) {
+          return true;
+        }
+        return await PermissionsAndroid.check(coarse);
+      }
+    } catch (_error) {
+      return false;
+    }
+    return false;
+  };
+
+  finishLocationStateRequest = () => {
+    this.locationStateRequestStarted = false;
+    this.defaultLocationStateApplied = true;
+  };
+
+  /** Wait until the permission dialog has closed before touching LocationManager. */
+  runWhenHomeIsActive = (task: () => void) => {
+    const start = () => {
+      if (!this.isComponentMounted) {
+        return;
+      }
+      InteractionManager.runAfterInteractions(() => {
+        setTimeout(task, 400);
+      });
+    };
+    if (AppState.currentState === 'active') {
+      start();
+      return;
+    }
+    const subscription = AppState.addEventListener('change', nextState => {
+      if (nextState !== 'active') {
+        return;
+      }
+      subscription.remove();
+      start();
+    });
+  };
+
+  readDevicePositionForState = () => {
+    this.runWhenHomeIsActive(() => {
+      if (!this.isComponentMounted || this.userDidSelectFeedState) {
+        this.finishLocationStateRequest();
+        return;
+      }
+      if (
+        !GeolocationServices ||
+        typeof GeolocationServices.getCurrentPosition !== 'function'
+      ) {
+        this.finishLocationStateRequest();
+        return;
+      }
+      try {
+        GeolocationServices.getCurrentPosition(
+          position => {
+            try {
+              const latitude = position?.coords?.latitude;
+              const longitude = position?.coords?.longitude;
+              if (
+                !this.isComponentMounted ||
+                typeof latitude !== 'number' ||
+                typeof longitude !== 'number'
+              ) {
+                this.finishLocationStateRequest();
+                return;
+              }
+              void this.resolveCurrentLocationStateForDropdown(
+                latitude,
+                longitude,
+              );
+            } catch (_error) {
+              this.finishLocationStateRequest();
+            }
+          },
+          error => {
+            console.log('[renderStates] location read failed:', error);
+            this.finishLocationStateRequest();
+          },
+          {
+            enableHighAccuracy: false,
+            timeout: 20000,
+            maximumAge: 600000,
+            interval: 0,
+            fastestInterval: 0,
+            showLocationDialog: false,
+            forceRequestLocation: false,
+            // Skip FusedLocationProviderClient. That path crashes Android.
+            forceLocationManager: true,
+          },
+        );
+      } catch (_error) {
+        this.finishLocationStateRequest();
+      }
+    });
+  };
+
+  /**
+   * Default the area dropdown to the state where the user is using the app.
+   * Uses the state saved at install first, then the live device location.
    */
   requestCurrentLocationStateDefault = async () => {
     if (this.isEventDetailScreen() || this.userDidSelectFeedState) {
@@ -2425,105 +2849,76 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
     if (this.state.selectedState && this.state.selectedState !== 'All') {
       return;
     }
-    const authToken =
-      this.state.authToken || (await getStorageData('authToken'));
-    if (!authToken) {
-      return;
-    }
     this.locationDefaultForLoggedInUser = true;
-
     this.locationStateRequestStarted = true;
-    let granted = false;
+
     try {
-      if (Platform.OS === 'ios') {
-        const status = await GeolocationServices.requestAuthorization(
-          'whenInUse',
-        );
-        granted = status === 'granted';
-      } else if (Platform.OS === 'android') {
-        const alreadyGranted = await PermissionsAndroid.check(
-          PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-        );
-        if (alreadyGranted) {
-          granted = true;
-        } else {
-          const status = await PermissionsAndroid.request(
-            PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-          );
-          granted = status === PermissionsAndroid.RESULTS.GRANTED;
-        }
-      }
-    } catch (_error) {
-      this.locationStateRequestStarted = false;
-      return;
-    }
-
-    if (!granted || !this.isComponentMounted) {
-      this.locationStateRequestStarted = false;
-      return;
-    }
-
-    const readPosition = () => {
-      if (!this.isComponentMounted) {
+      const storedState = await this.readDefaultLocationState();
+      if (!this.isComponentMounted || this.userDidSelectFeedState) {
+        this.finishLocationStateRequest();
         return;
       }
-      try {
-        GeolocationServices.getCurrentPosition(
-          position => {
-            if (this.isComponentMounted) {
-              void this.resolveCurrentLocationStateForDropdown(
-                position.coords.latitude,
-                position.coords.longitude,
-              );
-            }
-          },
-          () => {
-            this.locationStateRequestStarted = false;
-          },
-          {
-            enableHighAccuracy: false,
-            timeout: 12000,
-            maximumAge: 300000,
-          },
-        );
-      } catch (_error) {
-        this.locationStateRequestStarted = false;
+      if (
+        storedState &&
+        (this.state.selectedState === 'All' || this.state.selectedState === '')
+      ) {
+        this.applyResolvedLocationState(storedState, 'stored');
       }
-    };
 
-    InteractionManager.runAfterInteractions(() => {
-      setTimeout(readPosition, 80);
-    });
+      const granted = await this.requestHomeLocationPermission();
+      if (
+        !granted ||
+        !this.isComponentMounted ||
+        this.userDidSelectFeedState
+      ) {
+        this.finishLocationStateRequest();
+        return;
+      }
+      this.readDevicePositionForState();
+    } catch (_error) {
+      this.finishLocationStateRequest();
+    }
   };
 
-  applyResolvedLocationState = (rawStateName: string) => {
-    const matched = this.matchUsStateName(rawStateName);
+  applyResolvedLocationState = (
+    rawStateName: string,
+    source: 'stored' | 'gps' = 'gps',
+  ) => {
+    const matched = this.normalizeDropdownStateName(rawStateName);
     if (!this.isComponentMounted) {
       return;
     }
     if (!matched) {
+      if (source === 'gps') {
+        this.defaultLocationStateApplied = true;
+      }
+      return;
+    }
+
+    const userAlreadyChose =
+      this.userDidSelectFeedState || this.isEventDetailScreen();
+    if (source === 'gps') {
       this.defaultLocationStateApplied = true;
+      void setStorageData('device_location_state', matched);
+    }
+
+    const previousNames = Array.isArray(this.state.stateNameList)
+      ? this.state.stateNameList
+      : [];
+    const stateNameList = this.keepShownStateNames(['All', ...previousNames, matched]);
+
+    if (userAlreadyChose) {
+      this.safeSetState({ currentLocationState: matched, stateNameList });
       return;
     }
 
-    const shouldApplyDefault =
-      !this.isEventDetailScreen() &&
-      this.locationDefaultForLoggedInUser &&
-      !this.userDidSelectFeedState &&
-      !this.defaultLocationStateApplied &&
-      (this.state.selectedState === 'All' || this.state.selectedState === '');
-
-    this.defaultLocationStateApplied = true;
-    if (!shouldApplyDefault) {
-      this.safeSetState({ currentLocationState: matched });
-      return;
-    }
-
+    this.selectedStateCameFromStoredLocation = source === 'stored';
     const filteredEventList = this.eventsForSelectedState(matched);
     this.safeSetState(
       {
         currentLocationState: matched,
         selectedState: matched,
+        stateNameList,
         filteredEventList,
         isLoading: true,
         visibleShowsCount: HOME_FEED_PAGE_SIZE,
@@ -2808,9 +3203,8 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
       if (this.state.selectedSortBy) {
         queryParams.push(`sort_by=${this.state.selectedSortBy}`);
       }
-      if (this.state.selectedState && this.state.selectedState !== 'All') {
-        queryParams.push(`state=${encodeURIComponent(this.state.selectedState)}`);
-      }
+      // Guests need every state in the payload so the dropdown can list them.
+      // The selected state still filters the feed on the device.
       const queryString = queryParams.length > 0 ? `?${queryParams.join('&')}` : '';
       const endpoint = `${configJSON.guestEventsEndPoint}${queryString}`;
       this.lastEventsListApiUrl = `${baseURL}${endpoint}`;
@@ -3745,6 +4139,705 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
     this.send(message);
   };
 
+  getVenueAccountId = (attributes?: any) => {
+    const attrs = attributes || this.state.eventDetail?.attributes || {};
+    const creator = attrs.event_creator;
+    const id =
+      creator?.id ??
+      creator?.account_id ??
+      creator?.attributes?.id ??
+      creator?.attributes?.account_id ??
+      attrs.account_id;
+    if (id == null || id === '') return '';
+    return String(id);
+  };
+
+  isOwnVenueAccount = (accountId: string) => {
+    const userId = String(this.state.userId || '');
+    return Boolean(userId) && userId === String(accountId);
+  };
+
+  resolveEventMediaUrl = (value: any): string => {
+    if (!value) {
+      return '';
+    }
+    if (typeof value === 'object') {
+      return this.resolveEventMediaUrl(value.url || value.uri || value.image);
+    }
+    if (typeof value !== 'string') {
+      return '';
+    }
+    let trimmed = value.trim();
+    if (!trimmed || trimmed === 'null' || trimmed === 'undefined') {
+      return '';
+    }
+    if (
+      /default[_-]?profile|placeholder|missing\.png|person\.png/i.test(trimmed)
+    ) {
+      return '';
+    }
+    if (trimmed.startsWith('//')) {
+      trimmed = `https:${trimmed}`;
+    } else if (trimmed.startsWith('/') || trimmed.startsWith('rails/')) {
+      const origin = String(baseURL || '').replace(/\/$/, '');
+      trimmed = `${origin}/${trimmed.replace(/^\//, '')}`;
+    }
+    return trimmed.replace(/^(https?:\/\/[^/]+)\/\//, '$1/');
+  };
+
+  readCreatorProfileImage = (source: any): string => {
+    if (!source || typeof source !== 'object') {
+      return '';
+    }
+    const nested = source.attributes || source.data?.attributes || {};
+    const candidates = [
+      source.profile_image,
+      source.profile_image_url,
+      source.photo,
+      source.avatar,
+      source.image,
+      source.band_profile_image,
+      nested.profile_image,
+      nested.profile_image_url,
+      nested.photo,
+      nested.avatar,
+      nested.band_profile_image,
+    ];
+    for (const candidate of candidates) {
+      const uri = this.resolveEventMediaUrl(candidate);
+      if (uri) {
+        return uri;
+      }
+    }
+    return '';
+  };
+
+  getEventCreatorProfileImage = () => {
+    const stored = this.resolveEventMediaUrl(this.state.venueCreatorProfileImage);
+    if (stored) {
+      return stored;
+    }
+    const attrs = this.state.eventDetail?.attributes || {};
+    const fromCreator = this.readCreatorProfileImage(attrs.event_creator);
+    if (fromCreator) {
+      return fromCreator;
+    }
+    const accountId = this.getVenueAccountId(attrs);
+    if (this.isOwnVenueAccount(accountId)) {
+      return this.resolveEventMediaUrl(this.state.userProfilePic);
+    }
+    return '';
+  };
+
+  readVenueFollowingFlag = (attributes: any) => {
+    const creator = attributes?.event_creator || {};
+    const raw =
+      creator.follow ??
+      creator.is_following ??
+      creator.attributes?.follow ??
+      creator.attributes?.is_following ??
+      attributes?.follow ??
+      attributes?.is_following;
+    return this.isFollowFlagTrue(raw);
+  };
+
+  readVenueFollowsMeFlag = (source: any) => {
+    const creator = source?.event_creator || source || {};
+    const raw =
+      creator.follows_me ??
+      creator.followed_by ??
+      creator.is_follower ??
+      creator.follows_you ??
+      creator.attributes?.follows_me ??
+      creator.attributes?.followed_by ??
+      creator.attributes?.is_follower ??
+      source?.follows_me ??
+      source?.followed_by ??
+      source?.is_follower ??
+      source?.follows_you;
+    return this.isFollowFlagTrue(raw);
+  };
+
+  isFollowFlagTrue = (raw: any) =>
+    raw === true || raw === 'true' || raw === 1 || raw === '1';
+
+  getVenueFollowButtonLabel = () => {
+    if (this.state.venueFollowing) return 'Unfollow';
+    if (this.state.venueFollowsMe) return 'Follow Back';
+    return 'Follow';
+  };
+
+  loadVenueFollowStatus = async () => {
+    if (!this.isEventDetailScreen() || !this.isComponentMounted) return;
+    const accountId = this.getVenueAccountId();
+    if (!accountId) return;
+
+    const authToken =
+      this.state.authToken || (await getStorageData('authToken'));
+
+    const requestMessage = new Message(
+      getName(MessageEnum.RestAPIRequestMessage),
+    );
+    this.venueFollowStatusApiCallId = requestMessage.messageId;
+
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIResponceEndPointMessage),
+      `${configJSON.userDetailEndPoint}${accountId}`,
+    );
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIRequestHeaderMessage),
+      JSON.stringify({
+        'Content-Type': configJSON.validationApiContentType,
+        ...(authToken ? { token: authToken } : {}),
+      }),
+    );
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIRequestMethodMessage),
+      configJSON.validationApiMethodType,
+    );
+
+    runEngine.sendMessage(requestMessage.id, requestMessage);
+    if (authToken && !this.isOwnVenueAccount(accountId)) {
+      this.loadVenueFollowsMeStatus(authToken);
+    }
+  };
+
+  loadVenueFollowsMeStatus = async (authToken?: string | null) => {
+    if (!this.isEventDetailScreen() || !this.isComponentMounted) return;
+    const venueId = this.getVenueAccountId();
+    if (!venueId || this.isOwnVenueAccount(venueId)) {
+      this.setState({ venueFollowsMe: false });
+      return;
+    }
+
+    const token = authToken || this.state.authToken || (await getStorageData('authToken'));
+    const userId = this.state.userId || (await getStorageData('user_id'));
+    if (!token || !userId) return;
+
+    const requestMessage = new Message(
+      getName(MessageEnum.RestAPIRequestMessage),
+    );
+    this.venueFollowerListApiCallId = requestMessage.messageId;
+
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIResponceEndPointMessage),
+      `${configJSON.followerListEndPoint}?account_id=${userId}`,
+    );
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIRequestHeaderMessage),
+      JSON.stringify({
+        'Content-Type': configJSON.validationApiContentType,
+        token,
+      }),
+    );
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIRequestMethodMessage),
+      configJSON.validationApiMethodType,
+    );
+
+    runEngine.sendMessage(requestMessage.id, requestMessage);
+  };
+
+  handleVenueFollowerListApiResponse = (message: Message) => {
+    if (!this.isComponentMounted) return;
+    const responseJson = message.getData(
+      getName(MessageEnum.RestAPIResponceSuccessMessage),
+    );
+    if (responseJson?.errors) {
+      this.setState({ venueFollowsMe: false });
+      return;
+    }
+    const list = Array.isArray(responseJson)
+      ? responseJson
+      : Array.isArray(responseJson?.data)
+        ? responseJson.data
+        : null;
+    if (!list) return;
+
+    const venueId = this.getVenueAccountId();
+    const followsMe = venueId
+      ? list.some((item: any) => {
+          const attrs = item?.attributes || {};
+          if (String(attrs.current_user_id ?? '') !== String(venueId)) return false;
+          const confirmed = attrs.confirmed;
+          return confirmed !== false && confirmed !== 'false';
+        })
+      : false;
+
+    const lineupFollowsMeUpdates: Record<string, boolean> = {};
+    list.forEach((item: any) => {
+      const attrs = item?.attributes || {};
+      const followerId = String(attrs.current_user_id ?? '');
+      const confirmed = attrs.confirmed;
+      if (followerId && confirmed !== false && confirmed !== 'false') {
+        lineupFollowsMeUpdates[followerId] = true;
+      }
+    });
+
+    this.setState(prevState => ({
+      venueFollowsMe: followsMe,
+      lineupFollowsMeMap: {
+        ...prevState.lineupFollowsMeMap,
+        ...lineupFollowsMeUpdates,
+      },
+    }));
+  };
+
+  handleVenueFollowStatusApiResponse = (message: Message) => {
+    if (!this.isComponentMounted || this.venueFollowRequestInFlight) return;
+    const responseJson = message.getData(
+      getName(MessageEnum.RestAPIResponceSuccessMessage),
+    );
+    if (responseJson == null || responseJson.errors) return;
+    const attrs = responseJson.data?.attributes || responseJson.attributes || {};
+    const profileImage = this.readCreatorProfileImage(attrs);
+    const nextState: {
+      venueCreatorProfileImage?: string;
+      venueFollowing?: boolean;
+      venueFollowsMe?: boolean;
+    } = {};
+    if (profileImage) {
+      nextState.venueCreatorProfileImage = profileImage;
+    }
+    if (!this.isOwnVenueAccount(this.getVenueAccountId())) {
+      const raw = attrs.follow ?? attrs.is_following;
+      nextState.venueFollowing = this.isFollowFlagTrue(raw);
+      if (this.readVenueFollowsMeFlag(attrs)) {
+        nextState.venueFollowsMe = true;
+      }
+    }
+    if (Object.keys(nextState).length > 0) {
+      this.setState(prevState => {
+        const following =
+          nextState.venueFollowing !== undefined
+            ? nextState.venueFollowing
+            : prevState.venueFollowing;
+        const accountId = this.getVenueAccountId();
+        return this.withSharedFollowState(prevState, accountId, following, nextState);
+      });
+    }
+  };
+
+  handleVenueFollowPress = async () => {
+    const accountId = this.getVenueAccountId();
+    if (!accountId || this.state.venueFollowLoading) return;
+
+    const authToken = await getStorageData('authToken');
+    if (!authToken) {
+      this.setState({ loginPopup: true });
+      return;
+    }
+
+    const currentlyFollowing = this.state.venueFollowing;
+    this.venueFollowRevertTo = currentlyFollowing;
+    this.venueFollowRequestInFlight = true;
+    this.setState(prevState =>
+      this.withSharedFollowState(prevState, accountId, !currentlyFollowing, {
+        venueFollowLoading: true,
+        lineupFollowLoadingMap: {
+          ...prevState.lineupFollowLoadingMap,
+          [accountId]: true,
+        },
+      }),
+    );
+
+    const apiRequestMessage = new Message(
+      getName(MessageEnum.RestAPIRequestMessage),
+    );
+    this.venueFollowApiCallId = apiRequestMessage.messageId;
+
+    apiRequestMessage.addData(
+      getName(MessageEnum.RestAPIResponceEndPointMessage),
+      currentlyFollowing
+        ? `${configJSON.createFollowApiEndpoint}/${accountId}`
+        : configJSON.createFollowApiEndpoint,
+    );
+    apiRequestMessage.addData(
+      getName(MessageEnum.RestAPIRequestHeaderMessage),
+      JSON.stringify({
+        'Content-Type': configJSON.validationApiContentType,
+        token: authToken,
+      }),
+    );
+    apiRequestMessage.addData(
+      getName(MessageEnum.RestAPIRequestMethodMessage),
+      currentlyFollowing
+        ? configJSON.deleteApiMethodType
+        : configJSON.postApiMethodType,
+    );
+
+    if (!currentlyFollowing) {
+      apiRequestMessage.addData(
+        getName(MessageEnum.RestAPIRequestBodyMessage),
+        JSON.stringify({
+          data: {
+            attributes: {
+              account_id: parseInt(accountId, 10),
+            },
+          },
+        }),
+      );
+    }
+
+    runEngine.sendMessage(apiRequestMessage.id, apiRequestMessage);
+  };
+
+  handleVenueFollowApiResponse = (message: Message) => {
+    this.venueFollowRequestInFlight = false;
+    if (!this.isComponentMounted) return;
+    const responseJson = message.getData(
+      getName(MessageEnum.RestAPIResponceSuccessMessage),
+    );
+    if (responseJson?.errors) {
+      const accountId = this.getVenueAccountId();
+      this.setState(prevState =>
+        this.withSharedFollowState(prevState, accountId, this.venueFollowRevertTo, {
+          venueFollowLoading: false,
+          lineupFollowLoadingMap: {
+            ...prevState.lineupFollowLoadingMap,
+            ...(accountId ? { [accountId]: false } : {}),
+          },
+        }),
+      );
+      Alert.alert('Unable to update follow', 'Please try again.');
+      return;
+    }
+    const accountId = this.getVenueAccountId();
+    this.setState(prevState => ({
+      venueFollowLoading: false,
+      lineupFollowLoadingMap: {
+        ...prevState.lineupFollowLoadingMap,
+        ...(accountId ? { [accountId]: false } : {}),
+      },
+    }));
+  };
+
+  accountNamesMatch = (left: any, right: any) => {
+    const a = String(left || '').trim().toLowerCase();
+    const b = String(right || '').trim().toLowerCase();
+    return Boolean(a) && a === b;
+  };
+
+  lineupDisplayName = (item: any) => {
+    if (!item) return '';
+    if (typeof item === 'string') return item.trim();
+    return String(
+      item.first_name ||
+        item.name ||
+        item.band_name ||
+        item.attributes?.first_name ||
+        item.attributes?.name ||
+        '',
+    ).trim();
+  };
+
+  getEventCreatorDisplayName = (attributes?: any) => {
+    const attrs = attributes || this.state.eventDetail?.attributes || {};
+    const creator = attrs.event_creator || {};
+    const nested = creator.attributes || {};
+    const direct = String(
+      creator.first_name ||
+        creator.name ||
+        creator.band_name ||
+        nested.first_name ||
+        nested.name ||
+        nested.band_name ||
+        '',
+    ).trim();
+    if (direct) return direct;
+    const creatorId = this.getVenueAccountId(attrs);
+    if (!creatorId) return '';
+    const band = this.getAllBandsListRecords().find((entry: any) => {
+      const bandId = String(
+        entry?.id ?? entry?.account_id ?? entry?.attributes?.id ?? '',
+      );
+      return bandId === creatorId;
+    });
+    return this.lineupDisplayName(band);
+  };
+
+  preferredLineupAccountId = (name: string, attributes?: any) => {
+    const attrs = attributes || this.state.eventDetail?.attributes || {};
+    const creatorId = this.getVenueAccountId(attrs);
+    if (
+      creatorId &&
+      this.accountNamesMatch(name, this.getEventCreatorDisplayName(attrs))
+    ) {
+      return creatorId;
+    }
+    const showAccountId = String(attrs.account_id ?? '');
+    const matches = this.getAllBandsListRecords().filter((band: any) =>
+      this.accountNamesMatch(this.lineupDisplayName(band), name),
+    );
+    const preferred = matches.find((band: any) => {
+      const bandId = String(
+        band?.id ?? band?.account_id ?? band?.attributes?.id ?? '',
+      );
+      return Boolean(bandId) && (bandId === creatorId || bandId === showAccountId);
+    });
+    if (!preferred) return '';
+    return String(
+      preferred.id ?? preferred.account_id ?? preferred.attributes?.id,
+    );
+  };
+
+  findLineupBand = (name: string, bands?: any[], attributes?: any) => {
+    const source = Array.isArray(bands) ? bands : this.getAllBandsListRecords();
+    const matches = source.filter((band: any) =>
+      this.accountNamesMatch(this.lineupDisplayName(band), name),
+    );
+    const preferredId = this.preferredLineupAccountId(name, attributes);
+    if (preferredId) {
+      const preferredBand = matches.find((band: any) => {
+        const bandId = String(
+          band?.id ?? band?.account_id ?? band?.attributes?.id ?? '',
+        );
+        return bandId === preferredId;
+      });
+      if (preferredBand) return preferredBand;
+      return {
+        id: preferredId,
+        account_id: preferredId,
+        first_name: name,
+      };
+    }
+    return matches[0] || null;
+  };
+
+  getLineupAccountId = (item: any): string => {
+    const preferredId = this.preferredLineupAccountId(
+      this.lineupDisplayName(item),
+    );
+    if (preferredId) return preferredId;
+    if (!item || typeof item !== 'object') return '';
+    const id =
+      item.id ??
+      item.account_id ??
+      item.attributes?.id ??
+      item.attributes?.account_id;
+    if (id == null || id === '') return '';
+    return String(id);
+  };
+
+  isSameAsVenueAccount = (accountId: string) => {
+    const venueId = this.getVenueAccountId();
+    return Boolean(accountId) && Boolean(venueId) && String(accountId) === String(venueId);
+  };
+
+  lineupFollowMapSeededFromVenue = (attributes: any, following: boolean) => {
+    const nextMap = { ...(this.state.lineupFollowingMap || {}) };
+    const creatorId = this.getVenueAccountId(attributes);
+    const headlinerName = this.lineupDisplayName(attributes?.line_ups?.[0]);
+    const headlinerId = this.preferredLineupAccountId(headlinerName, attributes);
+    if (creatorId && headlinerId && String(headlinerId) === String(creatorId)) {
+      nextMap[creatorId] = following;
+    }
+    return nextMap;
+  };
+
+  withSharedFollowState = (
+    prevState: any,
+    accountId: string,
+    following: boolean,
+    extra: any = {},
+  ) => {
+    const venueId = this.getVenueAccountId();
+    const sameAsVenue =
+      Boolean(accountId) && Boolean(venueId) && String(accountId) === String(venueId);
+    return {
+      ...extra,
+      venueFollowing: sameAsVenue ? following : prevState.venueFollowing,
+      lineupFollowingMap: {
+        ...prevState.lineupFollowingMap,
+        ...(accountId ? { [accountId]: following } : {}),
+        ...(sameAsVenue ? { [venueId]: following } : {}),
+      },
+    };
+  };
+
+  getLineupFollowButtonLabel = (accountId: string) => {
+    const following = this.isSameAsVenueAccount(accountId)
+      ? this.state.venueFollowing
+      : Boolean(this.state.lineupFollowingMap?.[accountId]);
+    if (following) return 'Unfollow';
+    const followsMe = this.isSameAsVenueAccount(accountId)
+      ? this.state.venueFollowsMe
+      : Boolean(this.state.lineupFollowsMeMap?.[accountId]);
+    if (followsMe) return 'Follow Back';
+    return 'Follow';
+  };
+
+  loadLineupFollowStatuses = async () => {
+    if (!this.isEventDetailScreen() || !this.isComponentMounted) return;
+    const authToken =
+      this.state.authToken || (await getStorageData('authToken'));
+    if (!authToken) return;
+
+    const lineups = this.state.eventDetail?.attributes?.line_ups;
+    if (!Array.isArray(lineups) || lineups.length === 0) return;
+
+    const headlinerId = this.getLineupAccountId(lineups[0]);
+    if (!headlinerId || this.isOwnVenueAccount(headlinerId)) return;
+
+    const requestMessage = new Message(
+      getName(MessageEnum.RestAPIRequestMessage),
+    );
+    this.lineupFollowStatusCallIds[requestMessage.messageId] = headlinerId;
+
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIResponceEndPointMessage),
+      `${configJSON.userDetailEndPoint}${headlinerId}`,
+    );
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIRequestHeaderMessage),
+      JSON.stringify({
+        'Content-Type': configJSON.validationApiContentType,
+        token: authToken,
+      }),
+    );
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIRequestMethodMessage),
+      configJSON.validationApiMethodType,
+    );
+
+    runEngine.sendMessage(requestMessage.id, requestMessage);
+  };
+
+  handleLineupFollowStatusApiResponse = (
+    message: Message,
+    accountId: string,
+  ) => {
+    if (!this.isComponentMounted) return;
+    const responseJson = message.getData(
+      getName(MessageEnum.RestAPIResponceSuccessMessage),
+    );
+    if (responseJson == null || responseJson.errors) return;
+    const attrs =
+      responseJson.data?.attributes || responseJson.attributes || {};
+    const raw = attrs.follow ?? attrs.is_following;
+    const isFollowing = this.isFollowFlagTrue(raw);
+    const followsMe = this.readVenueFollowsMeFlag(attrs);
+
+    this.setState(prevState =>
+      this.withSharedFollowState(prevState, accountId, isFollowing, {
+        ...(followsMe
+          ? {
+              lineupFollowsMeMap: {
+                ...prevState.lineupFollowsMeMap,
+                [accountId]: true,
+              },
+              ...(this.isSameAsVenueAccount(accountId)
+                ? { venueFollowsMe: true }
+                : {}),
+            }
+          : {}),
+      }),
+    );
+  };
+
+  handleLineupFollowPress = async (accountId: string) => {
+    if (!accountId || this.state.lineupFollowLoadingMap?.[accountId]) return;
+
+    const authToken =
+      this.state.authToken || (await getStorageData('authToken'));
+    if (!authToken) {
+      this.setState({ loginPopup: true });
+      return;
+    }
+
+    const currentlyFollowing = this.isSameAsVenueAccount(accountId)
+      ? this.state.venueFollowing
+      : Boolean(this.state.lineupFollowingMap?.[accountId]);
+    this.setState(prevState =>
+      this.withSharedFollowState(prevState, accountId, !currentlyFollowing, {
+        lineupFollowLoadingMap: {
+          ...prevState.lineupFollowLoadingMap,
+          [accountId]: true,
+        },
+        ...(this.isSameAsVenueAccount(accountId)
+          ? { venueFollowLoading: true }
+          : {}),
+      }),
+    );
+
+    const apiRequestMessage = new Message(
+      getName(MessageEnum.RestAPIRequestMessage),
+    );
+    this.lineupFollowCallIds[apiRequestMessage.messageId] = {
+      accountId,
+      revertTo: currentlyFollowing,
+    };
+
+    apiRequestMessage.addData(
+      getName(MessageEnum.RestAPIResponceEndPointMessage),
+      currentlyFollowing
+        ? `${configJSON.createFollowApiEndpoint}/${accountId}`
+        : configJSON.createFollowApiEndpoint,
+    );
+    apiRequestMessage.addData(
+      getName(MessageEnum.RestAPIRequestHeaderMessage),
+      JSON.stringify({
+        'Content-Type': configJSON.validationApiContentType,
+        token: authToken,
+      }),
+    );
+    apiRequestMessage.addData(
+      getName(MessageEnum.RestAPIRequestMethodMessage),
+      currentlyFollowing
+        ? configJSON.deleteApiMethodType
+        : configJSON.postApiMethodType,
+    );
+
+    if (!currentlyFollowing) {
+      apiRequestMessage.addData(
+        getName(MessageEnum.RestAPIRequestBodyMessage),
+        JSON.stringify({
+          data: {
+            attributes: {
+              account_id: parseInt(accountId, 10),
+            },
+          },
+        }),
+      );
+    }
+
+    runEngine.sendMessage(apiRequestMessage.id, apiRequestMessage);
+  };
+
+  handleLineupFollowApiResponse = (
+    message: Message,
+    meta: { accountId: string; revertTo: boolean },
+  ) => {
+    if (!this.isComponentMounted) return;
+    const responseJson = message.getData(
+      getName(MessageEnum.RestAPIResponceSuccessMessage),
+    );
+    if (responseJson?.errors) {
+      this.setState(prevState =>
+        this.withSharedFollowState(prevState, meta.accountId, meta.revertTo, {
+          lineupFollowLoadingMap: {
+            ...prevState.lineupFollowLoadingMap,
+            [meta.accountId]: false,
+          },
+          ...(this.isSameAsVenueAccount(meta.accountId)
+            ? { venueFollowLoading: false }
+            : {}),
+        }),
+      );
+      Alert.alert('Unable to update follow', 'Please try again.');
+      return;
+    }
+    this.setState(prevState => ({
+      lineupFollowLoadingMap: {
+        ...prevState.lineupFollowLoadingMap,
+        [meta.accountId]: false,
+      },
+      ...(this.isSameAsVenueAccount(meta.accountId)
+        ? { venueFollowLoading: false }
+        : {}),
+    }));
+  };
+
   handleThreeDots = () => {
     this.setState({ showMenu: !this.state.showMenu });
   };
@@ -3945,8 +5038,18 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
       this.setState({ loginPopup: true });
       return;
     }
+    const id = String(eventId);
+    this.likeRequestVersion[id] = (this.likeRequestVersion[id] || 0) + 1;
+    const version = this.likeRequestVersion[id];
+    this.applyShowLikeToggle(id);
     this.setState({ selectedEventId: eventId, from: 'list' }, () => {
       this.likeDislikeEventAPI(type);
+      if (this.postLikeDislikeEventApiCallId) {
+        this.pendingListLikes[this.postLikeDislikeEventApiCallId] = {
+          eventId: id,
+          version,
+        };
+      }
     });
   };
 
@@ -4011,6 +5114,7 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
       return;
     }
     this.userDidSelectFeedState = true;
+    this.selectedStateCameFromStoredLocation = false;
     this.setState(
       {
         selectedState,
@@ -4030,6 +5134,7 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
       return;
     }
     this.userDidSelectFeedState = true;
+    this.selectedStateCameFromStoredLocation = false;
     this.setState(
       {
         stateClicked: false,

@@ -49,6 +49,7 @@ import {
   removeStorageData,
   deviceWidth,
 } from '../../../framework/src/Utilities';
+import { subscribeProfileTabPressReset } from '../../../framework/src/profileTabReset';
 // Customizable Area End
 
 import UserProfileBasicController, {
@@ -56,6 +57,9 @@ import UserProfileBasicController, {
 } from './UserProfileBasicController';
 
 export default class UserProfileBasicBlock extends UserProfileBasicController {
+  profileScrollRef = React.createRef<ScrollView>();
+  profileTabScrollSubscription: { remove: () => void } | null = null;
+
   constructor(props: Props) {
     super(props);
     // Customizable Area Start
@@ -1114,16 +1118,44 @@ export default class UserProfileBasicBlock extends UserProfileBasicController {
     );
   };
 
+  logFanProfileApiResponse = () => {
+    const data = this.state.profileData?.data;
+    const attrs = data?.attributes;
+    if (!attrs) {
+      return;
+    }
+    const signature = `${data?.id}:${attrs.updated_at || ''}:${attrs.photo || ''}:${attrs.profile_image || ''}`;
+    if ((this as any).lastFanProfileLogSignature === signature) {
+      return;
+    }
+    (this as any).lastFanProfileLogSignature = signature;
+    const imageFields: Record<string, any> = {};
+    Object.keys(attrs).forEach(key => {
+      if (/cover|banner|background|photo|image|pic/i.test(key)) {
+        imageFields[key] = attrs[key];
+      }
+    });
+    console.log('========== UserProfileBasicBlock FAN PROFILE API ==========');
+    console.log('Account id:', data?.id);
+    console.log('Attribute keys:', Object.keys(attrs));
+    console.log('Image fields:', JSON.stringify(imageFields, null, 2));
+    console.log('Resolved background URL:', this.getFanCoverPhotoUrl(attrs));
+    console.log('Full attributes:', JSON.stringify(attrs, null, 2));
+    console.log('============================================================');
+  };
+
   getProfileBannerSource = () => {
     const attrs = this.state.profileData.data?.attributes;
-    const coverPhoto = this.state.coverPic || attrs?.cover_photo;
+    const localCover = this.resolveMediaUrl(this.state.coverPic);
+    const apiCover =
+      this.resolveMediaUrl(attrs?.cover_photo) ||
+      this.resolveMediaUrl(attrs?.cover_image) ||
+      this.resolveMediaUrl(attrs?.photo);
     const coverUri =
-      typeof coverPhoto === 'string'
-        ? coverPhoto.trim()
-        : coverPhoto?.url
-          ? String(coverPhoto.url).trim()
-          : '';
-    if (coverUri !== '' && coverUri !== 'null' && coverUri !== 'undefined') {
+      localCover && localCover.startsWith('file://')
+        ? localCover
+        : apiCover || localCover;
+    if (coverUri) {
       return {
         uri: coverUri,
         priority: FastImage.priority.high,
@@ -1133,11 +1165,13 @@ export default class UserProfileBasicBlock extends UserProfileBasicController {
   };
 
   renderCoverAndProfilePhoto = () => {
+    this.logFanProfileApiResponse();
     const attrs = this.state.profileData.data?.attributes;
     return (
       <View style={this.styles.heroWrap}>
         <View style={this.styles.bannerWrap}>
           <FastImage
+            key={this.resolveMediaUrl(this.state.coverPic) || 'default-fan-cover'}
             source={this.getProfileBannerSource()}
             style={this.styles.bannerImage}
             resizeMode={FastImage.resizeMode.cover}
@@ -1741,6 +1775,7 @@ export default class UserProfileBasicBlock extends UserProfileBasicController {
         style={{ flex: 1, backgroundColor: this.getProfileTheme().background }}
       >
         <ScrollView
+          ref={this.profileScrollRef}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={this.styles.scollContent}
           contentInsetAdjustmentBehavior="never"
@@ -2042,6 +2077,12 @@ export default class UserProfileBasicBlock extends UserProfileBasicController {
       );
     }
 
+    this.profileTabScrollSubscription = subscribeProfileTabPressReset(() => {
+      requestAnimationFrame(() => {
+        this.profileScrollRef.current?.scrollTo({ y: 0, animated: true });
+      });
+    });
+
     await this.loadProfileTheme();
     await this.loadProfileData(true);
     this.getUnreadNotificationsCount();
@@ -2050,6 +2091,10 @@ export default class UserProfileBasicBlock extends UserProfileBasicController {
   }
 
   componentWillUnmount() {
+    if (this.profileTabScrollSubscription) {
+      this.profileTabScrollSubscription.remove();
+      this.profileTabScrollSubscription = null;
+    }
     if (this.focusListener) {
       this.focusListener();
     }

@@ -261,14 +261,10 @@ export default class Customisableuserprofiles2 extends Customisableuserprofiles2
   };
 
   getProfileBannerSource = () => {
-    const coverPhoto = this.state.userProfileData?.cover_photo;
-    const coverUri =
-      typeof coverPhoto === 'string'
-        ? coverPhoto.trim()
-        : coverPhoto?.url
-          ? String(coverPhoto.url).trim()
-          : '';
-    if (coverUri !== '' && coverUri !== 'null' && coverUri !== 'undefined') {
+    const coverUri = this.resolveProfileMediaUrl(
+      this.state.userProfileData?.cover_photo,
+    );
+    if (coverUri) {
       return {
         uri: coverUri,
         priority: FastImage.priority.high,
@@ -282,6 +278,10 @@ export default class Customisableuserprofiles2 extends Customisableuserprofiles2
       <View style={this.styles.heroWrap}>
         <View style={this.styles.bannerWrap}>
           <FastImage
+            key={
+              this.resolveProfileMediaUrl(this.state.userProfileData?.cover_photo) ||
+              'default-venue-banner'
+            }
             source={this.getProfileBannerSource()}
             style={this.styles.bannerImage}
             resizeMode={FastImage.resizeMode.cover}
@@ -292,10 +292,17 @@ export default class Customisableuserprofiles2 extends Customisableuserprofiles2
         <View style={this.styles.avatarRow}>
           <View style={this.styles.avatarShadowWrap}>
             <View style={this.styles.profileImageContainer}>
-              {this.state.userProfileData.profile_image ? (
+              {this.resolveProfileMediaUrl(
+                this.state.userProfileData.profile_image,
+              ) ? (
                 <FastImage
+                  key={this.resolveProfileMediaUrl(
+                    this.state.userProfileData.profile_image,
+                  )}
                   source={{
-                    uri: this.state.userProfileData.profile_image,
+                    uri: this.resolveProfileMediaUrl(
+                      this.state.userProfileData.profile_image,
+                    ),
                     priority: FastImage.priority.high,
                   }}
                   style={this.styles.profileImage}
@@ -374,94 +381,138 @@ export default class Customisableuserprofiles2 extends Customisableuserprofiles2
             {headlineParts.join(' · ')}
           </Text>
         )}
-        {!!this.state.userProfileData.bio &&
-          this.state.userProfileData.bio !== '' && (
-            <Text testID="bioTxt" style={this.styles.profileBio}>
-              {this.state.userProfileData.bio}
-            </Text>
-          )}
-        {this.renderSocialLinksRow()}
       </View>
     );
   };
 
-  renderSocialLinksRow = () => {
+  renderAboutAndLinks = () => {
     const social = this.state.userProfileData.social_media || {};
+    const bio = (this.state.userProfileData.bio || '').toString().trim();
     const instagram = social.instagram;
     const facebook = social.facebook;
     const linkedin = social.linkedin;
     const website = this.state.userProfileData.official_website;
-    const hasInstagram =
-      instagram && instagram !== '' && instagram !== 'undefined';
-    const hasFacebook =
-      facebook && facebook !== '' && facebook !== 'undefined';
-    const hasLinkedin =
-      linkedin && linkedin !== '' && linkedin !== 'undefined';
-    const hasWebsite = website && website !== '' && website !== 'undefined';
-
-    if (!hasInstagram && !hasFacebook && !hasLinkedin && !hasWebsite) {
-      return null;
-    }
+    const customLinks = Array.isArray(this.state.userProfileData.custom_links)
+      ? this.state.userProfileData.custom_links.filter(
+          (link: any) =>
+            (link?.custom_url || '').toString().trim() !== '' ||
+            (link?.custom_url_title || '').toString().trim() !== '',
+        )
+      : [];
+    const hasValue = (value: any) =>
+      !!value && String(value).trim() !== '' && value !== 'undefined';
+    const hasLinks =
+      hasValue(instagram) ||
+      hasValue(facebook) ||
+      hasValue(linkedin) ||
+      hasValue(website) ||
+      customLinks.length > 0;
 
     return (
-      <View style={this.styles.socialRow}>
-        {hasInstagram && (
-          <TouchableOpacity
-            testID="instagramURL"
-            style={this.styles.socialChip}
-            onPress={() => this.handleInstagramLink(instagram)}
-          >
-            <Feather name="instagram" size={14} color={this.getProfileTheme().muted} />
-            <Text style={this.styles.socialChipText} numberOfLines={1}>
-              {`@${this.getSocialHandle(instagram)}`}
+      <>
+        {hasValue(bio) && (
+          <View style={this.styles.aboutSection}>
+            <Text style={this.styles.aboutSectionTitle}>About</Text>
+            <Text testID="bioTxt" style={this.styles.aboutSectionText}>
+              {bio}
             </Text>
-          </TouchableOpacity>
+          </View>
         )}
-        {hasFacebook && (
-          <TouchableOpacity
-            testID="facebookURL"
-            style={this.styles.socialChip}
-            onPress={() => this.handleFacebookLink(facebook)}
-          >
-            <FontAwesome
-              name="facebook"
-              size={14}
-              color={this.getProfileTheme().muted}
-            />
-            <Text style={this.styles.socialChipText} numberOfLines={1}>
-              {this.getSocialHandle(facebook)}
-            </Text>
-          </TouchableOpacity>
+        {hasLinks && (
+          <View style={this.styles.aboutSection}>
+            <Text style={this.styles.aboutSectionTitle}>Links</Text>
+            <View style={this.styles.socialRow}>
+              {hasValue(instagram) && (
+                <TouchableOpacity
+                  testID="instagramURL"
+                  style={this.styles.socialChip}
+                  onPress={() => this.handleInstagramLink(instagram)}
+                >
+                  <Feather
+                    name="instagram"
+                    size={15}
+                    color={this.getProfileTheme().primary}
+                  />
+                  <Text style={this.styles.socialChipText} numberOfLines={1}>
+                    {`@${this.getSocialHandle(instagram)}`}
+                  </Text>
+                </TouchableOpacity>
+              )}
+              {hasValue(facebook) && (
+                <TouchableOpacity
+                  testID="facebookURL"
+                  style={this.styles.socialChip}
+                  onPress={() => this.handleFacebookLink(facebook)}
+                >
+                  <FontAwesome
+                    name="facebook"
+                    size={15}
+                    color={this.getProfileTheme().primary}
+                  />
+                  <Text style={this.styles.socialChipText} numberOfLines={1}>
+                    {this.getSocialHandle(facebook)}
+                  </Text>
+                </TouchableOpacity>
+              )}
+              {hasValue(linkedin) && (
+                <TouchableOpacity
+                  testID="linkedinURL"
+                  style={this.styles.socialChip}
+                  onPress={() => this.handleLinkedInLink(linkedin)}
+                >
+                  <FontAwesome
+                    name="linkedin-square"
+                    size={15}
+                    color={this.getProfileTheme().primary}
+                  />
+                  <Text style={this.styles.socialChipText} numberOfLines={1}>
+                    {this.getSocialHandle(linkedin)}
+                  </Text>
+                </TouchableOpacity>
+              )}
+              {hasValue(website) && (
+                <TouchableOpacity
+                  testID="websiteURL"
+                  style={this.styles.socialChip}
+                  onPress={() => this.handleOfficialWebsite(website)}
+                >
+                  <Feather
+                    name="globe"
+                    size={15}
+                    color={this.getProfileTheme().primary}
+                  />
+                  <Text style={this.styles.socialChipText} numberOfLines={1}>
+                    {this.getWebsiteLabel(website)}
+                  </Text>
+                </TouchableOpacity>
+              )}
+              {customLinks.map((link: any, index: number) => {
+                const url = (link?.custom_url || '').toString().trim();
+                const title = (link?.custom_url_title || '').toString().trim();
+                return (
+                  <TouchableOpacity
+                    key={link?.id != null ? `profile-link-${link.id}` : `profile-link-${index}`}
+                    testID="customUrlLink"
+                    style={this.styles.socialChip}
+                    onPress={() =>
+                      hasValue(url) && this.handleOfficialWebsite(url)
+                    }
+                  >
+                    <Feather
+                      name="link"
+                      size={15}
+                      color={this.getProfileTheme().primary}
+                    />
+                    <Text style={this.styles.socialChipText} numberOfLines={1}>
+                      {hasValue(title) ? title : this.getWebsiteLabel(url)}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
         )}
-        {hasLinkedin && (
-          <TouchableOpacity
-            testID="linkedinURL"
-            style={this.styles.socialChip}
-            onPress={() => this.handleLinkedInLink(linkedin)}
-          >
-            <FontAwesome
-              name="linkedin-square"
-              size={14}
-              color={this.getProfileTheme().muted}
-            />
-            <Text style={this.styles.socialChipText} numberOfLines={1}>
-              {this.getSocialHandle(linkedin)}
-            </Text>
-          </TouchableOpacity>
-        )}
-        {hasWebsite && (
-          <TouchableOpacity
-            testID="websiteURL"
-            style={this.styles.socialChip}
-            onPress={() => this.handleOfficialWebsite(website)}
-          >
-            <Feather name="globe" size={14} color={this.getProfileTheme().muted} />
-            <Text style={this.styles.socialChipText} numberOfLines={1}>
-              {this.getWebsiteLabel(website)}
-            </Text>
-          </TouchableOpacity>
-        )}
-      </View>
+      </>
     );
   };
 
@@ -796,6 +847,11 @@ export default class Customisableuserprofiles2 extends Customisableuserprofiles2
   renderBio = () => {
     const hasEmail =
       this.state.userProfileData.email && this.isViewingOwnProfile();
+    const phoneRaw =
+      this.state.userProfileData.full_phone_number ||
+      this.state.userProfileData.phone_number ||
+      '';
+    const phone = String(phoneRaw).trim();
     return (
       <>
         {hasEmail && (
@@ -806,6 +862,7 @@ export default class Customisableuserprofiles2 extends Customisableuserprofiles2
             </Text>
           </View>
         )}
+        {this.renderProfileInfoBlock('Cell phone', phone, 'profilePhone')}
         {this.renderBusinessHours()}
       </>
     );
@@ -952,6 +1009,24 @@ export default class Customisableuserprofiles2 extends Customisableuserprofiles2
     return this.venueStyleAccountTypesWithAddress.indexOf(accountType) !== -1;
   };
 
+  renderProfileInfoBlock = (
+    label: string,
+    value: string,
+    testID: string,
+  ) => {
+    if (!value || value === 'undefined') {
+      return null;
+    }
+    return (
+      <View style={this.styles.infoBlock}>
+        <Text style={this.styles.infoLabel}>{label}</Text>
+        <Text testID={testID} style={this.styles.infoValue}>
+          {value}
+        </Text>
+      </View>
+    );
+  };
+
   renderVenueAddressAndZip = () => {
     if (!this.shouldShowVenueAddressAndZip()) {
       return null;
@@ -966,38 +1041,10 @@ export default class Customisableuserprofiles2 extends Customisableuserprofiles2
         ? String(zipRaw).trim()
         : '';
 
-    const rowLabelStyle = {
-      flex: 0.4,
-      fontSize: 16,
-      fontWeight: '700' as const,
-      color: this.getProfileTheme().foreground,
-    };
-    const rowValueStyle = {
-      flex: 0.5,
-      fontSize: 16,
-      fontWeight: '400' as const,
-      color: this.getProfileTheme().foreground,
-    };
-    const rowContainerStyle = {
-      flexDirection: 'row' as const,
-      justifyContent: 'space-between' as const,
-      marginVertical: 5,
-    };
-
     return (
       <>
-        <View style={rowContainerStyle}>
-          <Text style={rowLabelStyle}>Address</Text>
-          <Text testID="venueProfileAddress" style={rowValueStyle}>
-            {address}
-          </Text>
-        </View>
-        <View style={rowContainerStyle}>
-          <Text style={rowLabelStyle}>Zip Code</Text>
-          <Text testID="venueProfileZipCode" style={rowValueStyle}>
-            {zip}
-          </Text>
-        </View>
+        {this.renderProfileInfoBlock('Address', address, 'venueProfileAddress')}
+        {this.renderProfileInfoBlock('Zip Code', zip, 'venueProfileZipCode')}
       </>
     );
   };
@@ -2339,6 +2386,7 @@ export default class Customisableuserprofiles2 extends Customisableuserprofiles2
             <View style={this.styles.profileBody}>
               {this.renderProfileIdentity()}
               {this.renderPostsFollowersFollowings()}
+              {this.renderAboutAndLinks()}
               {this.state.userProfileData.category_subcat &&
                 this.renderCategory()}
               {this.state.userProfileData.category_subcat &&
@@ -2581,24 +2629,39 @@ const createProfileStyles = (theme: typeof redesignTheme) =>
     lineHeight: 20,
     marginTop: 10,
   },
+  aboutSection: {
+    marginTop: 16,
+  },
+  aboutSectionTitle: {
+    color: theme.foreground,
+    fontSize: 18,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  aboutSectionText: {
+    color: theme.muted,
+    fontSize: 15,
+    lineHeight: 22,
+  },
   socialRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    marginTop: 12,
   },
   socialChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginRight: 14,
-    marginBottom: 8,
+    marginRight: 16,
+    marginBottom: 10,
     maxWidth: '100%',
   },
   socialChipText: {
-    color: theme.muted,
-    fontSize: 13,
+    color: theme.primary,
+    fontSize: 15,
+    fontWeight: '500',
     marginLeft: 6,
     flexShrink: 1,
+    textDecorationLine: 'underline',
   },
   infoBlock: {
     marginVertical: 8,

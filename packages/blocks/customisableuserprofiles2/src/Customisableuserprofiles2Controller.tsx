@@ -21,6 +21,7 @@ import {
 } from '../../utilities/src/Colors';
 import { CommonActions, DrawerActions } from '@react-navigation/native';
 import { Alert, Linking, TextInput, ScrollView, View } from 'react-native';
+import { subscribeProfileTabPressReset } from '../../../framework/src/profileTabReset';
 import { RowMap } from 'react-native-swipe-list-view';
 import React from 'react';
 
@@ -157,6 +158,7 @@ export default class Customisableuserprofiles2Controller extends BlockComponent<
 > {
   // Customizable Area Start
   userDetailGetApiCallId: string = '';
+  profileRequestEndpoint: string = '';
   createFollowApiCallID: string = '';
   toggleLikeApiCallId: string = '';
   commentTextInput: TextInput | null = null;
@@ -176,6 +178,7 @@ export default class Customisableuserprofiles2Controller extends BlockComponent<
     '😂',
   ];
   scrollViewRef = React.createRef<ScrollView>();
+  profileTabScrollSubscription: { remove: () => void } | null = null;
   postViewRef = React.createRef<View>();
   // Customizable Area End
 
@@ -366,6 +369,12 @@ export default class Customisableuserprofiles2Controller extends BlockComponent<
       });
     }
 
+    this.profileTabScrollSubscription = subscribeProfileTabPressReset(() => {
+      requestAnimationFrame(() => {
+        this.scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+      });
+    });
+
     this.fetchOfficialRulesAndRegulationsIcons();
     await this.loadProfileTheme();
 
@@ -379,6 +388,10 @@ export default class Customisableuserprofiles2Controller extends BlockComponent<
 
   componentWillUnmount() {
     // Clean up listeners to prevent memory leaks
+    if (this.profileTabScrollSubscription) {
+      this.profileTabScrollSubscription.remove();
+      this.profileTabScrollSubscription = null;
+    }
     if (this.focusListener) {
       this.focusListener();
     }
@@ -410,6 +423,20 @@ export default class Customisableuserprofiles2Controller extends BlockComponent<
   loadProfileData = async (isInitialMount: boolean = false) => {
     const userID = await getStorageData('user_id');
     const authToken = await getStorageData('authToken');
+    const savedImages = await this.applyVenueProfileImages(
+      this.state.userProfileData || {},
+      true,
+    );
+    if (savedImages.profile_image || savedImages.cover_photo) {
+      this.setState({
+        userID,
+        userProfileData: {
+          ...(this.state.userProfileData || {}),
+          profile_image: savedImages.profile_image,
+          cover_photo: savedImages.cover_photo,
+        },
+      });
+    }
 
     // Get navigation params (support both React Navigation 4 and 5)
     const navigationParams =
@@ -748,10 +775,216 @@ export default class Customisableuserprofiles2Controller extends BlockComponent<
     }
   };
 
-  handleUserDetailApiResponse = (message: Message) => {
+  fillBlankProfileField = (current: any, fallback: any) => {
+    if (
+      current === undefined ||
+      current === null ||
+      String(current).trim() === '' ||
+      current === 'undefined'
+    ) {
+      return fallback === undefined || fallback === null ? current : fallback;
+    }
+    return current;
+  };
+
+  resolveProfileMediaUrl = (value: any): string => {
+    if (!value) {
+      return '';
+    }
+    if (typeof value === 'object') {
+      return this.resolveProfileMediaUrl(value.url || value.uri || value.image);
+    }
+    if (typeof value !== 'string') {
+      return '';
+    }
+    let trimmed = value.trim();
+    if (!trimmed || trimmed === 'null' || trimmed === 'undefined') {
+      return '';
+    }
+    if (trimmed.startsWith('//')) {
+      trimmed = `https:${trimmed}`;
+    } else if (trimmed.startsWith('/') || trimmed.startsWith('rails/')) {
+      const { baseURL } = require('../../../framework/src/config');
+      const origin = String(baseURL || '').replace(/\/$/, '');
+      trimmed = `${origin}/${trimmed.replace(/^\//, '')}`;
+    }
+    return trimmed;
+  };
+
+  readSavedProfileImage = async (storageKey: string) => {
+    const saved = this.resolveProfileMediaUrl(await getStorageData(storageKey));
+    if (!saved) {
+      return '';
+    }
+    if (saved.startsWith('file://')) {
+      try {
+        const RNFS = require('react-native-fs');
+        const exists = await RNFS.exists(saved.replace('file://', '').split('?')[0]);
+        if (!exists) {
+          return '';
+        }
+      } catch (_error) {
+        return '';
+      }
+    }
+    return saved;
+  };
+
+  readLocalProfileFile = async (storageKey: string) => {
+    if (!storageKey) {
+      return '';
+    }
+    const saved = await this.readSavedProfileImage(storageKey);
+    return saved.startsWith('file://') ? saved : '';
+  };
+
+  findNewestSavedImage = async (prefix: string) => {
+    try {
+      const RNFS = require('react-native-fs');
+      const entries = await RNFS.readDir(RNFS.DocumentDirectoryPath);
+      const matches = entries.filter((entry: any) => {
+        const name = String(entry?.name || '');
+        return name.startsWith(prefix) && (entry.isFile?.() ?? true);
+      });
+      matches.sort((a: any, b: any) => {
+        const aTime = a?.mtime ? new Date(a.mtime).getTime() : 0;
+        const bTime = b?.mtime ? new Date(b.mtime).getTime() : 0;
+        if (aTime !== bTime) {
+          return bTime - aTime;
+        }
+        return String(b?.name || '').localeCompare(String(a?.name || ''));
+      });
+      const newestPath = String(matches[0]?.path || '');
+      if (!newestPath) {
+        return '';
+      }
+      return newestPath.startsWith('file://') ? newestPath : `file://${newestPath}`;
+    } catch (_error) {
+      return '';
+    }
+  };
+
+  applyVenueProfileImages = async (attributes: any, isOwnProfile: boolean) => {
+    const apiProfileImage =
+      this.resolveProfileMediaUrl(attributes?.profile_image) ||
+      this.resolveProfileMediaUrl(attributes?.band_profile_image);
+    const apiCoverImage =
+      this.resolveProfileMediaUrl(attributes?.cover_photo) ||
+      this.resolveProfileMediaUrl(attributes?.cover_image);
+    let nextProfileImage = '';
+    let nextCoverImage = '';
+    if (isOwnProfile) {
+      const userId = await getStorageData('user_id');
+      if (userId) {
+        nextProfileImage = await this.readLocalProfileFile(
+          `fanProfilePhoto_${userId}`,
+        );
+        nextCoverImage = await this.readLocalProfileFile(
+          `fanCoverPhoto_${userId}`,
+        );
+      }
+      if (!nextProfileImage) {
+        nextProfileImage = await this.readLocalProfileFile('pendingProfilePhoto');
+      }
+      if (!nextProfileImage) {
+        nextProfileImage = await this.readLocalProfileFile('user_profile_pic');
+      }
+      if (!nextProfileImage) {
+        nextProfileImage = await this.findNewestSavedImage('fan-profile-');
+      }
+      if (!nextCoverImage) {
+        nextCoverImage = await this.readLocalProfileFile('pendingCoverPhoto');
+      }
+      if (!nextCoverImage) {
+        nextCoverImage = await this.findNewestSavedImage('fan-cover-');
+      }
+      if (userId && nextProfileImage) {
+        await setStorageData(`fanProfilePhoto_${userId}`, nextProfileImage);
+      }
+    }
+    return {
+      ...attributes,
+      profile_image: nextProfileImage || apiProfileImage,
+      cover_photo: nextCoverImage || apiCoverImage,
+    };
+  };
+
+  mergeSavedProfileDisplay = async (attributes: any) => {
+    const savedRaw = await getStorageData('lastSavedProfileDisplay');
+    if (!savedRaw) {
+      return attributes;
+    }
+    let saved: any = {};
+    try {
+      saved = JSON.parse(savedRaw);
+    } catch (_error) {
+      return attributes;
+    }
+    const social = attributes?.social_media || {};
+    const savedSocial = saved.social_media || {};
+    return {
+      ...attributes,
+      first_name: this.fillBlankProfileField(
+        attributes?.first_name || attributes?.name,
+        saved.first_name,
+      ),
+      bio: this.fillBlankProfileField(attributes?.bio, saved.bio),
+      address: this.fillBlankProfileField(attributes?.address, saved.address),
+      zip_code: this.fillBlankProfileField(
+        attributes?.zip_code,
+        saved.zip_code,
+      ),
+      official_website: this.fillBlankProfileField(
+        attributes?.official_website,
+        saved.official_website,
+      ),
+      full_phone_number: this.fillBlankProfileField(
+        attributes?.full_phone_number,
+        saved.full_phone_number,
+      ),
+      phone_number: this.fillBlankProfileField(
+        attributes?.phone_number,
+        saved.phone_number,
+      ),
+      city: this.fillBlankProfileField(attributes?.city, saved.city),
+      state: this.fillBlankProfileField(attributes?.state, saved.state),
+      title: this.fillBlankProfileField(attributes?.title, saved.title),
+      custom_links:
+        Array.isArray(attributes?.custom_links) &&
+        attributes.custom_links.length > 0
+          ? attributes.custom_links
+          : saved.custom_links || attributes?.custom_links,
+      social_media: {
+        instagram: this.fillBlankProfileField(
+          social.instagram,
+          savedSocial.instagram,
+        ),
+        facebook: this.fillBlankProfileField(
+          social.facebook,
+          savedSocial.facebook,
+        ),
+        linkedin: this.fillBlankProfileField(
+          social.linkedin,
+          savedSocial.linkedin,
+        ),
+      },
+    };
+  };
+
+  handleUserDetailApiResponse = async (message: Message) => {
     const responseJson = message.getData(
       getName(MessageEnum.RestAPIResponceSuccessMessage),
     );
+    const errorResponse = message.getData(
+      getName(MessageEnum.RestAPIResponceErrorMessage),
+    );
+    console.log('📥 ========== PROFILE SCREEN API RESPONSE ==========');
+    console.log('📥 Endpoint:', this.profileRequestEndpoint || configJSON.userDetailEndPoint);
+    console.log('📥 Success response:', JSON.stringify(responseJson, null, 2));
+    if (errorResponse) {
+      console.log('📥 Error response:', JSON.stringify(errorResponse, null, 2));
+    }
+    console.log('📥 ================================================');
     this.setState({ isPageLoading: false });
     if (responseJson != null && !responseJson.errors) {
       const id =
@@ -763,8 +996,15 @@ export default class Customisableuserprofiles2Controller extends BlockComponent<
       const isOtherUser =
         Boolean(loggedInUserId && viewedProfileId) &&
         loggedInUserId !== viewedProfileId;
+      const attributes = isOtherUser
+        ? responseJson.data.attributes
+        : await this.mergeSavedProfileDisplay(responseJson.data.attributes);
+      const profileForDisplay = await this.applyVenueProfileImages(
+        attributes,
+        !isOtherUser,
+      );
       this.setState({
-        userProfileData: responseJson.data.attributes,
+        userProfileData: profileForDisplay,
         isPageLoading: false,
         loadedProfileID: id,
         isOtherUser,
@@ -787,10 +1027,20 @@ export default class Customisableuserprofiles2Controller extends BlockComponent<
     );
 
     this.userDetailGetApiCallId = requestMessage.messageId;
+    const endpoint = configJSON.userDetailEndPoint + accountId;
+    this.profileRequestEndpoint = endpoint;
+    const frameworkConfig = require('../../../framework/src/config');
+    const profileApiUrl = `${frameworkConfig.baseURL}${endpoint}`;
+    console.log('📤 ========== PROFILE SCREEN API REQUEST ==========');
+    console.log('📤 Method:', configJSON.validationApiMethodType);
+    console.log('📤 Endpoint:', endpoint);
+    console.log('📤 Full URL:', profileApiUrl);
+    console.log('📤 Account id:', accountId);
+    console.log('📤 ===============================================');
 
     requestMessage.addData(
       getName(MessageEnum.RestAPIResponceEndPointMessage),
-      configJSON.userDetailEndPoint + accountId,
+      endpoint,
     );
 
     const header = {
@@ -819,7 +1069,7 @@ export default class Customisableuserprofiles2Controller extends BlockComponent<
     await setStorageData('state', this.state.userProfileData.state);
     await setStorageData('city', this.state.userProfileData.city);
     this.props.navigation.navigate('EditProfile', {
-      editMode: true,
+      editMode: edit === true,
     });
   };
 

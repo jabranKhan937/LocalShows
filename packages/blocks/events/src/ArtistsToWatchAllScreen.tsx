@@ -3,6 +3,7 @@ import React from 'react';
 import {
   View,
   Text,
+  TextInput,
   TouchableOpacity,
   FlatList,
   StatusBar,
@@ -43,6 +44,27 @@ export default class ArtistsToWatchAllScreen extends AllEventScreen {
 
   getAllArtists = () => {
     return this.getArtistsToWatch(null);
+  };
+
+  handleArtistSearchChange = (text: string) => {
+    this.setState({ artistSearchText: text });
+  };
+
+  clearArtistSearch = () => {
+    this.setState({ artistSearchText: '' });
+  };
+
+  getVisibleArtists = () => {
+    const artists = this.getAllArtists();
+    const query = this.state.artistSearchText.trim().toLowerCase();
+    if (!query) {
+      return artists;
+    }
+    return artists.filter(artist =>
+      String(artist?.name || '')
+        .toLowerCase()
+        .includes(query),
+    );
   };
 
   renderAllArtistAvatar = (artist: { id: string; image?: string }) => {
@@ -98,8 +120,28 @@ export default class ArtistsToWatchAllScreen extends AllEventScreen {
     );
   };
 
+  renderAllArtistsEmpty = () => {
+    const query = this.state.artistSearchText.trim();
+    if (query === '' && this.getAllBandsListRecords().length === 0) {
+      return (
+        <ActivityIndicator
+          testID="allArtistsLoading"
+          size="large"
+          color={this.getHomeTheme().primary}
+          style={{ marginTop: 48 }}
+        />
+      );
+    }
+    return (
+      <Text testID="allArtistsEmpty" style={this.styles.artistAllEmpty}>
+        {query ? 'No artists match your search' : 'No artists found'}
+      </Text>
+    );
+  };
+
   render() {
-    const artists = this.getAllArtists();
+    const artists = this.getVisibleArtists();
+    const searchQuery = this.state.artistSearchText;
     return (
       <SafeAreaView
         style={this.styles.container}
@@ -120,6 +162,30 @@ export default class ArtistsToWatchAllScreen extends AllEventScreen {
           <Text style={this.styles.artistAllHeaderTitle}>ARTISTS TO WATCH</Text>
           <View style={this.styles.artistAllBackButton} />
         </View>
+        <View style={this.styles.artistAllSearchWrap}>
+          <Icon name="search" size={16} color={this.getHomeTheme().muted} />
+          <TextInput
+            testID="allArtistsSearch"
+            style={this.styles.artistAllSearchInput}
+            placeholder="Search artists"
+            placeholderTextColor={this.getHomeTheme().muted}
+            value={searchQuery}
+            onChangeText={this.handleArtistSearchChange}
+            returnKeyType="search"
+            autoCorrect={false}
+            autoCapitalize="none"
+          />
+          {searchQuery.trim() !== '' ? (
+            <TouchableOpacity
+              testID="allArtistsSearchClear"
+              style={this.styles.artistAllSearchClear}
+              onPress={this.clearArtistSearch}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Icon name="x" size={16} color={this.getHomeTheme().muted} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
         <FlatList
           testID="allArtistsList"
           data={artists}
@@ -131,18 +197,8 @@ export default class ArtistsToWatchAllScreen extends AllEventScreen {
           renderItem={this.renderAllArtistRow}
           contentContainerStyle={this.styles.artistAllListContent}
           showsVerticalScrollIndicator={false}
-          ListEmptyComponent={
-            this.getAllBandsListRecords().length === 0 ? (
-              <ActivityIndicator
-                testID="allArtistsLoading"
-                size="large"
-                color={this.getHomeTheme().primary}
-                style={{ marginTop: 48 }}
-              />
-            ) : (
-              <Text style={this.styles.artistAllEmpty}>No artists found</Text>
-            )
-          }
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={this.renderAllArtistsEmpty}
         />
         {this.renderLoginModal()}
       </SafeAreaView>

@@ -44,8 +44,8 @@ android {
         applicationId "com.localshows.events"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 26
-        versionName "1.1.4"
+        versionCode 30
+        versionName "1.1.8"
 
            // This block is different from the one you use to link Gradle
         // to your CMake or ndk-build script.

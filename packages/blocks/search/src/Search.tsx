@@ -689,7 +689,7 @@ export default class Search extends SearchController {
             onPress={this.handleWholeStateBoxPress}>
             <Text style={this.styles.cityBoxText}>ALL</Text>
           </TouchableOpacity>
-          {cities.length === 0 ? (
+          {cities.length === 0 || this.state.loadingCityShows ? (
             <View style={this.styles.cityGridLoading}>
               <ActivityIndicator size="small" color={theme.primary} />
             </View>
@@ -977,7 +977,10 @@ export default class Search extends SearchController {
 
   renderUserSearchView = () => {
     const theme = this.getSearchTheme();
-    if (this.state.LoadingUsers) {
+    if (
+      this.state.LoadingUsers &&
+      this.getDisplayedUserList().length === 0
+    ) {
       return (
         <View
           style={{
@@ -1271,36 +1274,71 @@ export default class Search extends SearchController {
       );
     }
 
+    const usersLoading = this.state.LoadingUsers;
+    const showsLoading = this.state.loadingCatalogShows && shows.length === 0;
     return (
       <View>
         {this.renderHiddenSearchTestControls()}
-        {this.renderAllResultSection(
+        {this.renderAllResultSectionOrLoader(
           'BANDS & ARTISTS',
           bands,
           this.renderUserItem,
+          usersLoading,
         )}
-        {this.renderAllResultSection(
+        {this.renderAllResultSectionOrLoader(
           'VENUES',
           venues,
           this.renderVenueResultItem,
+          usersLoading,
         )}
-        {this.renderAllResultSection(
+        {this.renderAllResultSectionOrLoader(
           'PROFILES',
           profiles,
           this.renderUserItem,
+          usersLoading,
         )}
-        {this.renderAllResultSection(
-          'SHOWS',
-          shows,
-          this.renderShowResultItem,
-        )}
-        {this.renderAllResultSection(
+        {showsLoading
+          ? this.renderPendingResultSection('SHOWS')
+          : this.renderAllResultSection(
+              'SHOWS',
+              shows,
+              this.renderShowResultItem,
+            )}
+        {this.renderAllResultSectionOrLoader(
           'PEOPLE',
           people,
           this.renderPeopleResultItem,
+          usersLoading,
         )}
       </View>
     );
+  };
+
+  renderPendingResultSection = (title: string) => {
+    const theme = this.getSearchTheme();
+    return (
+      <View style={this.styles.sectionBlock}>
+        <Text style={this.styles.sectionLabel}>{title}</Text>
+        <View style={this.styles.searchSectionLoader}>
+          <ActivityIndicator size="small" color={theme.primary} />
+        </View>
+      </View>
+    );
+  };
+
+  renderAllResultSectionOrLoader = (
+    title: string,
+    data: any[],
+    renderItem: ({item}: {item: any}) => any,
+    showLoader: boolean,
+  ) => {
+    if (Array.isArray(data) && data.length > 0) {
+      return this.renderAllResultSection(title, data, renderItem);
+    }
+    if (showLoader) {
+      return this.renderPendingResultSection(title);
+    }
+    return null;
   };
 
   renderAllResultSection = (
@@ -1952,6 +1990,10 @@ const createSearchStyles = (theme: SearchTheme) =>
     },
     sectionBlock: {
       marginTop: 18,
+    },
+    searchSectionLoader: {
+      alignItems: 'flex-start',
+      paddingVertical: 8,
     },
     sectionLabel: {
       color: theme.muted,

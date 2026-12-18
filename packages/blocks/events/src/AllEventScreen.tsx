@@ -121,12 +121,33 @@ export default class AllEventScreen extends AllEventController {
     if (list.length === 0) {
       return;
     }
-    const { selectedState } = this.state;
+    const { selectedState, currentLocationState } = this.state;
+    const locationState = this.normalizeStateDropdownEntry(currentLocationState);
+    const selectedIsAll = selectedState === 'All' || selectedState === '';
+    if (
+      !this.userDidSelectFeedState &&
+      selectedIsAll &&
+      locationState &&
+      locationState !== 'All' &&
+      list.includes(locationState)
+    ) {
+      this.setState({ selectedState: locationState });
+      return;
+    }
     const ok =
       typeof selectedState === 'string' &&
       selectedState !== '' &&
       list.includes(selectedState);
     if (ok) {
+      return;
+    }
+    if (
+      !this.userDidSelectFeedState &&
+      locationState &&
+      locationState !== 'All' &&
+      list.includes(locationState)
+    ) {
+      this.setState({ selectedState: locationState });
       return;
     }
     const fallback = list.includes('All') ? 'All' : list[0];
@@ -139,6 +160,7 @@ export default class AllEventScreen extends AllEventController {
     const listRelevant =
       prevState.selectedState !== this.state.selectedState ||
       prevState.currentLocationState !== this.state.currentLocationState ||
+      prevState.locationAreaStates !== this.state.locationAreaStates ||
       prevState.stateNameList !== this.state.stateNameList ||
       prevState.authenticatedEventsList !==
         this.state.authenticatedEventsList ||
@@ -195,6 +217,7 @@ export default class AllEventScreen extends AllEventController {
                 ? `g-${show.id}`
                 : `g-${stateKey}-${showIndex}`;
             const title = this.getCompactShowTitle(show);
+            const genreLabel = this.formatGenreLabel(show?.genre);
             const lineupLabel = this.formatLineupLabel(show?.line_ups);
             const venue =
               (typeof show?.location === 'string' && show.location.trim()) ||
@@ -210,6 +233,7 @@ export default class AllEventScreen extends AllEventController {
                 }
               >
                 <View style={this.styles.compactShowCard}>
+                  {this.renderCompactShowFooter(show, 'show', genreLabel)}
                   <View style={this.styles.compactShowMainRow}>
                     <View style={this.styles.compactShowThumbWrap}>
                       {this.renderCompactShowThumb(show)}
@@ -254,7 +278,6 @@ export default class AllEventScreen extends AllEventController {
                       )}
                     </View>
                   </View>
-                  {this.renderCompactShowFooter(show, 'show')}
                 </View>
               </TouchableWithoutFeedback>
             );
@@ -554,9 +577,40 @@ export default class AllEventScreen extends AllEventController {
         onPress={() => this.handleEventLaunch(show, item.state_name)}
       >
       <View style={this.styles.compactShowCard}>
+        {this.renderCompactShowFooter(show, showType, genreLabel)}
         <View style={this.styles.compactShowMainRow}>
-        <View style={this.styles.compactShowThumbWrap}>
-          {this.renderCompactShowThumb(show)}
+        <View style={this.styles.compactShowThumbColumn}>
+          <View style={this.styles.compactShowThumbWrap}>
+            {this.renderCompactShowThumb(show)}
+          </View>
+          <View style={this.styles.compactShowActionIcons}>
+            <TouchableOpacity
+              testID="commentIcon"
+              onPress={() => {
+                if (hasShowId) {
+                  this.handleShowCommentClicked(showId, showType);
+                }
+              }}
+            >
+              <Image
+                source={require('../../../mobile/assets/images/image_chat_bubble_outline_24px.png')}
+                style={this.styles.compactShowActionIcon}
+              />
+            </TouchableOpacity>
+            <TouchableOpacity
+              testID="share"
+              onPress={() => {
+                if (hasShowId) {
+                  this.handleShareNavigation(showId, showType);
+                }
+              }}
+            >
+              <Image
+                source={require('../../../mobile/assets/images/image_share_24px.png')}
+                style={this.styles.compactShowActionIcon}
+              />
+            </TouchableOpacity>
+          </View>
         </View>
 
         <View style={this.styles.compactShowBody}>
@@ -597,13 +651,8 @@ export default class AllEventScreen extends AllEventController {
             </TouchableOpacity>
           </View>
 
-          {genreLabel !== '' && (
-            <Text style={this.styles.compactShowGenre} numberOfLines={1}>
-              {genreLabel}
-            </Text>
-          )}
           {lineupLabel !== '' && (
-            <Text style={this.styles.compactShowLineup} numberOfLines={1}>
+            <Text style={this.styles.compactShowLineup} numberOfLines={2}>
               {lineupLabel}
             </Text>
           )}
@@ -640,35 +689,6 @@ export default class AllEventScreen extends AllEventController {
           )}
 
           <View style={this.styles.compactShowActions}>
-            <View style={this.styles.compactShowActionIcons}>
-              <TouchableOpacity
-                testID="commentIcon"
-                onPress={() => {
-                  if (hasShowId) {
-                    this.handleShowCommentClicked(showId, showType);
-                  }
-                }}
-              >
-                <Image
-                  source={require('../../../mobile/assets/images/image_chat_bubble_outline_24px.png')}
-                  style={this.styles.compactShowActionIcon}
-                />
-              </TouchableOpacity>
-              <TouchableOpacity
-                testID="share"
-                onPress={() => {
-                  if (hasShowId) {
-                    this.handleShareNavigation(showId, showType);
-                  }
-                }}
-              >
-                <Image
-                  source={require('../../../mobile/assets/images/image_share_24px.png')}
-                  style={this.styles.compactShowActionIcon}
-                />
-              </TouchableOpacity>
-            </View>
-
             {showType === 'show' &&
               null !== show.added_in_calendar &&
               !show.added_in_calendar && (
@@ -727,20 +747,50 @@ export default class AllEventScreen extends AllEventController {
           </Text>
         </View>
         </View>
-        {this.renderCompactShowFooter(show, showType)}
       </View>
       </TouchableOpacity>
     );
   };
 
+  isTonightFilter = () => {
+    return (
+      this.state.selectedSortBy === 'tonight' ||
+      this.state.selectedSortBy === 'today'
+    );
+  };
+
+  feedHasShows = (eventList = this.filterEventList()) => {
+    if (!Array.isArray(eventList)) {
+      return false;
+    }
+    return eventList.some((group: any) => {
+      const shows = Array.isArray(group?.shows) ? group.shows : [];
+      return shows.some(
+        (card: any) =>
+          card && typeof card === 'object' && card.type === 'show',
+      );
+    });
+  };
+
+  shouldIncludeFeedPosts = () => {
+    if (!this.state.authToken) {
+      return false;
+    }
+    if (this.isTonightFilter() && !this.feedHasShows()) {
+      return false;
+    }
+    return true;
+  };
+
   renderItems = (item: any, index: number) => {
     const rowKey = String(item?.state_name ?? `row-${index}`);
     const shows = Array.isArray(item.shows) ? item.shows : [];
+    const includePosts = this.shouldIncludeFeedPosts();
     const normalizedShows = shows.filter(
       (show: any) =>
         show &&
         typeof show === 'object' &&
-        (show.type === 'show' || show.type === 'post'),
+        (show.type === 'show' || (includePosts && show.type === 'post')),
     );
     return (
       <View key={`auth-state-${rowKey}-${index}`}>
@@ -759,12 +809,72 @@ export default class AllEventScreen extends AllEventController {
     );
   };
 
+  /**
+   * Monday–Sunday window in the local calendar.
+   * weekOffset 0 is this week, 1 is next week.
+   */
+  getCalendarWeekRange = (weekOffset: number) => {
+    const start = new Date();
+    start.setHours(12, 0, 0, 0);
+    const weekday = start.getDay();
+    const mondayOffset = weekday === 0 ? -6 : 1 - weekday;
+    start.setDate(start.getDate() + mondayOffset + weekOffset * 7);
+    const end = new Date(start);
+    end.setDate(start.getDate() + 6);
+    const toKey = (date: Date) =>
+      date.getFullYear() * 10000 + (date.getMonth() + 1) * 100 + date.getDate();
+    return { startKey: toKey(start), endKey: toKey(end) };
+  };
+
+  showMatchesWeekFilter = (
+    show: any,
+    range: { startKey: number; endKey: number },
+  ) => {
+    if (!show || typeof show !== 'object' || show.type !== 'show') {
+      return true;
+    }
+    const schedule = this.getShowSchedule(show);
+    if (!schedule) {
+      return false;
+    }
+    return schedule.dayKey >= range.startKey && schedule.dayKey <= range.endKey;
+  };
+
+  applySelectedWeekFilter = (eventList: any[]) => {
+    if (!Array.isArray(eventList)) {
+      return [];
+    }
+    const weekOffset =
+      this.state.selectedSortBy === 'this_week'
+        ? 0
+        : this.state.selectedSortBy === 'next_week'
+          ? 1
+          : null;
+    if (weekOffset == null) {
+      return eventList;
+    }
+    const range = this.getCalendarWeekRange(weekOffset);
+    return eventList
+      .map(item => {
+        const shows = Array.isArray(item?.shows) ? item.shows : [];
+        return {
+          ...item,
+          shows: shows.filter((show: any) =>
+            this.showMatchesWeekFilter(show, range),
+          ),
+        };
+      })
+      .filter(item => item.shows.length > 0);
+  };
+
   filterEventList() {
     const areAllStatesSelected =
       this.state.selectedState === 'All' || this.state.selectedState === '';
-    const filteredList = areAllStatesSelected
-      ? this.state.authenticatedEventsList
-      : this.state.filteredEventList;
+    const filteredList = this.applySelectedWeekFilter(
+      areAllStatesSelected
+        ? this.state.authenticatedEventsList
+        : this.state.filteredEventList,
+    );
     return this.state.expandedItems.length === 0
       ? filteredList
       : filteredList.filter(item =>
@@ -1318,7 +1428,17 @@ export default class AllEventScreen extends AllEventController {
     this.handleStateValueChangeIOS(feedState);
   };
 
+  clearHomeSearch = () => {
+    if (typeof this.debouncedSearch.cancel === 'function') {
+      this.debouncedSearch.cancel();
+    }
+    this.setState({ searchText: '' }, () => {
+      void this.performSearch();
+    });
+  };
+
   renderSearch = () => {
+    const searchQuery = this.state.searchText;
     return (
       <View style={this.styles.inputContainer}>
         <Icon name="search" size={16} color={this.getHomeTheme().muted} />
@@ -1327,12 +1447,22 @@ export default class AllEventScreen extends AllEventController {
           style={this.styles.input}
           placeholderTextColor={this.getHomeTheme().muted}
           placeholder="Bands, venues, genres..."
-          value={this.state.searchText}
+          value={searchQuery}
           onChangeText={this.handleSearchTxtChange}
           returnKeyType="search"
           autoCorrect={false}
           autoCapitalize="none"
         />
+        {searchQuery.trim() !== '' ? (
+          <TouchableOpacity
+            testID="searchTextClear"
+            style={this.styles.searchClearButton}
+            onPress={this.clearHomeSearch}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Icon name="x" size={16} color={this.getHomeTheme().muted} />
+          </TouchableOpacity>
+        ) : null}
         <TouchableOpacity
           testID="nearMeButton"
           style={[
@@ -1495,6 +1625,20 @@ export default class AllEventScreen extends AllEventController {
     return { show: nearest.show, stateName: nearest.stateName };
   };
 
+  /** Tonight only when the featured show falls on today's calendar day; later dates are upcoming. */
+  getFeaturedBadgeLabel = (show: any): string => {
+    const schedule = this.getShowSchedule(show);
+    if (!schedule) {
+      return 'FEATURED UPCOMING';
+    }
+    const now = new Date();
+    const todayKey =
+      now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
+    return schedule.dayKey === todayKey
+      ? 'FEATURED TONIGHT'
+      : 'FEATURED UPCOMING';
+  };
+
   formatFeaturedTime = (timeValue: any): string => {
     if (typeof timeValue !== 'string' || !timeValue.trim()) {
       return '';
@@ -1534,7 +1678,7 @@ export default class AllEventScreen extends AllEventController {
   };
 
   getFeedShowCount = (): number => {
-    const isLoggedIn = !!this.state.authToken;
+    const includePosts = this.shouldIncludeFeedPosts();
     const eventList = this.filterEventList();
     if (!Array.isArray(eventList)) {
       return 0;
@@ -1549,7 +1693,7 @@ export default class AllEventScreen extends AllEventController {
         if (!card || typeof card !== 'object') {
           continue;
         }
-        if (isLoggedIn) {
+        if (includePosts) {
           if (card.type === 'show' || card.type === 'post') {
             count += 1;
           }
@@ -1602,18 +1746,22 @@ export default class AllEventScreen extends AllEventController {
       }
     >();
 
+    const countedShowIds = new Map<string, Set<string>>();
+
     const addArtist = ({
       name,
       accountId,
       image,
       accountType,
       upcomingCount = 1,
+      showId,
     }: {
       name: string;
       accountId: any;
       image?: string;
       accountType?: string;
       upcomingCount?: number;
+      showId?: any;
     }) => {
       const trimmedName = typeof name === 'string' ? name.trim() : '';
       const band = this.findBandArtistRecord(trimmedName, accountId);
@@ -1632,9 +1780,20 @@ export default class AllEventScreen extends AllEventController {
         '';
       const resolvedType =
         accountType || band?.account_type || band?.role || 'Artist';
+      let countToAdd = upcomingCount;
+      if (countToAdd > 0 && showId != null && showId !== '') {
+        const showKey = String(showId);
+        const seen = countedShowIds.get(key) ?? new Set<string>();
+        if (seen.has(showKey)) {
+          countToAdd = 0;
+        } else {
+          seen.add(showKey);
+          countedShowIds.set(key, seen);
+        }
+      }
       const existing = byKey.get(key);
       if (existing) {
-        existing.upcomingCount += upcomingCount;
+        existing.upcomingCount += countToAdd;
         if (!existing.image && resolvedImage) {
           existing.image = resolvedImage;
         }
@@ -1646,7 +1805,7 @@ export default class AllEventScreen extends AllEventController {
         accountType: resolvedType,
         name: resolvedName,
         image: resolvedImage,
-        upcomingCount,
+        upcomingCount: countToAdd,
       });
     };
 
@@ -1671,6 +1830,7 @@ export default class AllEventScreen extends AllEventController {
               accountId: show.account_id,
               image,
               accountType: show.account_type || 'Band',
+              showId: show.id,
             });
           } else if (show.account_id != null && show.account_id !== '') {
             addArtist({
@@ -1681,6 +1841,7 @@ export default class AllEventScreen extends AllEventController {
               accountId: show.account_id,
               image,
               accountType: show.account_type || 'Band',
+              showId: show.id,
             });
           }
           const lineups = Array.isArray(show.line_ups) ? show.line_ups : [];
@@ -1691,17 +1852,25 @@ export default class AllEventScreen extends AllEventController {
                 accountId: null,
                 image: '',
                 accountType: 'Artist',
+                upcomingCount: 0,
               });
               return;
             }
             if (!entry || typeof entry !== 'object') {
               return;
             }
+            const lineupAccountId = entry.id || entry.account_id;
+            const ownsThisShow =
+              lineupAccountId != null &&
+              lineupAccountId !== '' &&
+              String(lineupAccountId) === String(show.account_id);
             addArtist({
               name: entry.first_name || entry.name || '',
-              accountId: entry.id || entry.account_id,
+              accountId: lineupAccountId,
               image: entry.profile_image || '',
               accountType: entry.account_type || 'Artist',
+              upcomingCount: ownsThisShow ? 1 : 0,
+              showId: show.id,
             });
           });
         });
@@ -2332,10 +2501,14 @@ export default class AllEventScreen extends AllEventController {
     if (!weekday || month === '' || day === '' || day == null) {
       return '';
     }
-    return `${weekday}, ${month} ${day}`;
+    return `${weekday} ${month} ${day}`;
   };
 
-  renderCompactShowFooter = (show: any, showType: string) => {
+  renderCompactShowFooter = (
+    show: any,
+    showType: string,
+    genreLabel: string = '',
+  ) => {
     const categoryLabel = this.getShowCategoryLabel(show);
     const showDate =
       typeof show?.date_of_the_show === 'string' ? show.date_of_the_show : '';
@@ -2343,20 +2516,27 @@ export default class AllEventScreen extends AllEventController {
       showType !== 'post' && showDate !== ''
         ? this.formatCompactFooterDate(showDate)
         : '';
-    if (categoryLabel === '' && dateLabel === '') {
+    if (categoryLabel === '' && dateLabel === '' && genreLabel === '') {
       return null;
     }
     return (
       <View style={this.styles.compactShowFooter} testID="compactShowFooter">
-        {categoryLabel !== '' ? (
-          <View style={this.styles.compactShowCategoryPill}>
-            <Text style={this.styles.compactShowCategoryText}>{categoryLabel}</Text>
-          </View>
-        ) : (
-          <View />
-        )}
+        <View style={this.styles.compactShowFooterLeft}>
+          {categoryLabel !== '' ? (
+            <View style={this.styles.compactShowCategoryPill}>
+              <Text style={this.styles.compactShowCategoryText}>{categoryLabel}</Text>
+            </View>
+          ) : null}
+          {genreLabel !== '' ? (
+            <Text style={this.styles.compactShowGenre} numberOfLines={1}>
+              {genreLabel}
+            </Text>
+          ) : null}
+        </View>
         {dateLabel !== '' ? (
-          <Text style={this.styles.compactShowFooterDate}>{dateLabel}</Text>
+          <View style={this.styles.compactShowDateBadge}>
+            <Text style={this.styles.compactShowFooterDate}>{dateLabel}</Text>
+          </View>
         ) : null}
       </View>
     );
@@ -2455,7 +2635,9 @@ export default class AllEventScreen extends AllEventController {
         <View pointerEvents="none" style={this.styles.featuredOverlay} />
         <View pointerEvents="none" style={this.styles.featuredBottomFade} />
         <View style={this.styles.featuredBadge} pointerEvents="none">
-          <Text style={this.styles.featuredBadgeText}>FEATURED TONIGHT</Text>
+          <Text style={this.styles.featuredBadgeText}>
+            {this.getFeaturedBadgeLabel(show)}
+          </Text>
         </View>
         <View style={this.styles.featuredContentRow}>
           <View style={this.styles.featuredTextBlock} pointerEvents="none">
@@ -2828,9 +3010,8 @@ export default class AllEventScreen extends AllEventController {
     return dropdownList[0] ?? 'All';
   };
 
-  // When logged out, only show states that have at least one show in the dropdown.
-  // When logged in, stateNameList comes from the API; profile/fan extras are merged in the controller.
-  // Always merge: selectedState, and currentLocationState (GPS reverse-geocode) when not already listed.
+  // Logged in: the same state list as before (user selection / shows).
+  // The current location is added and selected, without removing those states.
   getStateDropdownList = (): string[] => {
     const withCurrentLocation = (list: string[]): string[] => {
       const loc = this.normalizeStateDropdownEntry(this.state.currentLocationState);
@@ -2868,8 +3049,17 @@ export default class AllEventScreen extends AllEventController {
       .map((item: any) => this.normalizeStateDropdownEntry(item?.state_name))
       .filter((x): x is string => x != null)
       .sort((a, b) => a.localeCompare(b));
+    const savedStates = Array.isArray(this.state.stateNameList)
+      ? this.state.stateNameList
+          .map((x: unknown) => this.normalizeStateDropdownEntry(x))
+          .filter((x): x is string => x != null)
+      : [];
 
-    const guestList = this.dedupeStateListPreserveOrder(['All', ...statesWithShows]);
+    const guestList = this.dedupeStateListPreserveOrder([
+      'All',
+      ...savedStates,
+      ...statesWithShows,
+    ]);
     return withCurrentLocation(mergeSelectedIfMissing(guestList));
   };
 
@@ -2884,6 +3074,7 @@ export default class AllEventScreen extends AllEventController {
         (item: any) => item?.state_name,
       ),
       currentLocationState: this.state.currentLocationState,
+      locationAreaStates: this.state.locationAreaStates,
       selectedState: this.state.selectedState,
       finalDropdown: stateDropdownList,
     });
@@ -3166,8 +3357,11 @@ export default class AllEventScreen extends AllEventController {
             (card: { type?: string }) => card && card.type === 'show',
           );
         });
+    const includePosts = this.shouldIncludeFeedPosts();
+    const hideTonightFeed =
+      this.isTonightFilter() && !this.feedHasShows(eventList);
     const { groups: visibleEventList, hasMoreShows } = isLoggedIn
-      ? this.getVisibleHomeFeedGroups(guestEventList, isLoggedIn)
+      ? this.getVisibleHomeFeedGroups(guestEventList, includePosts)
       : { groups: guestEventList, hasMoreShows: false };
     const hasEvents = visibleEventList.length > 0;
     const eventListWithShows = visibleEventList;
@@ -3305,7 +3499,9 @@ export default class AllEventScreen extends AllEventController {
               />
             }
             ListEmptyComponent={listEmptyAuth}
-            ListFooterComponent={() => this.renderHomeFeedFooter(hasMoreShows)}
+            ListFooterComponent={() =>
+              hideTonightFeed ? null : this.renderHomeFeedFooter(hasMoreShows)
+            }
           />
         )}
       </>

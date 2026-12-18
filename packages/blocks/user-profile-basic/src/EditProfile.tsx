@@ -144,8 +144,12 @@ export default class EditProfile extends UserProfileBasicController {
   };
 
   getEditCoverSource = () => {
-    const coverUri = (this.state.coverPic || '').trim();
-    if (coverUri !== '' && coverUri !== 'null' && coverUri !== 'undefined') {
+    const pickedUri = this.resolveMediaUrl(this.state.coverPicData?.uri);
+    const savedUri = this.getFanCoverPhotoUrl(
+      this.state.profileData?.data?.attributes,
+    );
+    const coverUri = pickedUri || savedUri;
+    if (coverUri) {
       return { uri: coverUri, priority: FastImage.priority.high };
     }
     return require('../../../mobile/assets/images/profile_concert_bg.png');

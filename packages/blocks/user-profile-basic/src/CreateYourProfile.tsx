@@ -69,6 +69,48 @@ export default class CreateYourProfile extends UserProfileBasicController {
     </View>
   );
                                    
+  handleSaveCustomLink = () => {
+    const title = (this.state.customUrlTitleDraft || '').trim();
+    const url = (this.state.customUrlDraft || '').trim();
+    if (title === '' || url === '') {
+      this.setState({ customLinkError: 'Enter a link title and URL' });
+      return;
+    }
+    const next = Array.isArray(this.state.customLinks)
+      ? [...this.state.customLinks]
+      : [];
+    const index = this.state.editingCustomLinkIndex;
+    const existing =
+      index !== null && index >= 0 && index < next.length ? next[index] : null;
+    const entry = {
+      ...(existing?.id !== undefined && existing?.id !== null
+        ? { id: existing.id }
+        : {}),
+      custom_url: url,
+      custom_url_title: title,
+    };
+    if (existing) {
+      next[index as number] = entry;
+    } else {
+      next.push(entry);
+    }
+    this.setState({
+      customLinks: next,
+      customUrlDraft: '',
+      customUrlTitleDraft: '',
+      editingCustomLinkIndex: null,
+      showCustomLinkForm: false,
+      customLinkError: '',
+    });
+  };
+
+  handleRemoveCustomLink = (index: number) => {
+    const next = (this.state.customLinks || []).filter(
+      (_link: any, linkIndex: number) => linkIndex !== index,
+    );
+    this.setState({ customLinks: next });
+  };
+
   renderBackBtnAndHeader = () => {
     const editMode =
       this.state.editMode ||
@@ -107,8 +149,10 @@ export default class CreateYourProfile extends UserProfileBasicController {
   };
 
   getEditCoverSource = () => {
-    const coverUri = (this.state.coverPic || '').trim();
-    if (coverUri !== '' && coverUri !== 'null' && coverUri !== 'undefined') {
+    const coverUri =
+      this.resolveMediaUrl(this.state.coverPicData?.uri) ||
+      this.resolveMediaUrl(this.state.coverPic);
+    if (coverUri) {
       return { uri: coverUri, priority: FastImage.priority.high };
     }
     return require('../../../mobile/assets/images/profile_concert_bg.png');
@@ -119,6 +163,11 @@ export default class CreateYourProfile extends UserProfileBasicController {
       <View style={this.styles.heroWrap}>
         <View style={this.styles.bannerWrap}>
           <FastImage
+            key={
+              this.resolveMediaUrl(this.state.coverPicData?.uri) ||
+              this.resolveMediaUrl(this.state.coverPic) ||
+              'default-venue-cover'
+            }
             source={this.getEditCoverSource()}
             style={this.styles.bannerImage}
             resizeMode={FastImage.resizeMode.cover}
@@ -1189,7 +1238,116 @@ Business
             {this.state.linkedInLinkError}
           </Text>
         )}
+        {this.renderCustomLink()}
       </>
+    );
+  };
+
+  renderCustomLink = () => {
+    const savedLinks = Array.isArray(this.state.customLinks)
+      ? this.state.customLinks
+      : [];
+
+    return (
+      <View style={{ marginTop: 20 }}>
+        {savedLinks.map((link: any, index: number) => (
+          <View
+            key={link.id != null ? `custom-link-${link.id}` : `custom-link-${index}`}
+            style={this.styles.customLinkSavedRow}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={this.styles.customLinkSavedTitle}>
+                {link.custom_url_title}
+              </Text>
+              <Text style={this.styles.customLinkSavedUrl} numberOfLines={1}>
+                {link.custom_url}
+              </Text>
+            </View>
+            <TouchableOpacity
+              testID={`editCustomLinkBtn-${index}`}
+              onPress={() =>
+                this.setState({
+                  showCustomLinkForm: true,
+                  customLinkError: '',
+                  editingCustomLinkIndex: index,
+                  customUrlTitleDraft: link.custom_url_title || '',
+                  customUrlDraft: link.custom_url || '',
+                })
+              }
+            >
+              <Text style={this.styles.addLinkButtonText}>Edit</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              testID={`removeCustomLinkBtn-${index}`}
+              onPress={() => this.handleRemoveCustomLink(index)}
+              style={{ marginLeft: 12 }}
+            >
+              <Feather name="x" size={16} color={this.getProfileTheme().primary} />
+            </TouchableOpacity>
+          </View>
+        ))}
+        {!this.state.showCustomLinkForm && (
+          <TouchableOpacity
+            testID="addCustomLinkBtn"
+            style={this.styles.addLinkButton}
+            onPress={() =>
+              this.setState({
+                showCustomLinkForm: true,
+                customLinkError: '',
+                editingCustomLinkIndex: null,
+                customUrlTitleDraft: '',
+                customUrlDraft: '',
+              })
+            }
+          >
+            <Feather name="plus" size={16} color={this.getProfileTheme().primary} />
+            <Text style={this.styles.addLinkButtonText}>Add link</Text>
+          </TouchableOpacity>
+        )}
+        {this.state.showCustomLinkForm && (
+          <>
+            <Text style={[this.styles.text, this.styles.textInputLabel]}>
+              Link title
+            </Text>
+            <TextInput
+              testID="customLinkTitleInput"
+              placeholder="Enter link title"
+              placeholderTextColor={this.getProfileTheme().muted}
+              style={this.styles.textInput}
+              value={this.state.customUrlTitleDraft}
+              onChangeText={customUrlTitleDraft =>
+                this.setState({ customUrlTitleDraft, customLinkError: '' })
+              }
+            />
+            <Text style={[this.styles.text, this.styles.textInputLabel, { marginTop: 16 }]}>
+              Link URL
+            </Text>
+            <TextInput
+              testID="customLinkUrlInput"
+              placeholder="Enter link URL"
+              placeholderTextColor={this.getProfileTheme().muted}
+              style={this.styles.textInput}
+              autoCapitalize="none"
+              value={this.state.customUrlDraft}
+              onChangeText={customUrlDraft =>
+                this.setState({ customUrlDraft, customLinkError: '' })
+              }
+            />
+            {this.state.customLinkError !== '' && (
+              <Text style={[this.styles.text, this.styles.errorText]}>
+                {this.state.customLinkError}
+              </Text>
+            )}
+            <TouchableOpacity
+              testID="saveCustomLinkBtn"
+              style={[this.styles.rosterSaveButton, { marginTop: 16, alignSelf: 'flex-start' }]}
+              onPress={this.handleSaveCustomLink}
+            >
+              <Text style={this.styles.rosterSaveButtonText}>Save</Text>
+            </TouchableOpacity>
+          </>
+        )}
+      </View>
     );
   };
 
@@ -2726,6 +2884,32 @@ const createEditProfileStyles = (theme: typeof redesignTheme) =>
     height: 50,
     fontSize: 16,
     marginRight: 10,
+  },
+  addLinkButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+  },
+  addLinkButtonText: {
+    color: theme.primary,
+    fontSize: 16,
+    fontWeight: '600',
+    marginLeft: 6,
+  },
+  customLinkSavedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  customLinkSavedTitle: {
+    color: theme.foreground,
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  customLinkSavedUrl: {
+    color: theme.muted,
+    fontSize: 14,
+    marginTop: 2,
   },
   rosterSaveButton: {
     backgroundColor: theme.primary,

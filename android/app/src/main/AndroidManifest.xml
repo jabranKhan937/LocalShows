@@ -13,11 +13,11 @@
 
     <!-- Camera and media permissions (scoped storage / MediaStore; no MANAGE_EXTERNAL_STORAGE for Play policy) -->
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- Legacy storage only for Android 12 and below; Android 13+ uses READ_MEDIA_* (override libs e.g. react-native-image-crop-picker) -->
+    <!-- Legacy storage only for Android 12 and below; Android 13+ uses Android system photo picker (no READ_MEDIA_IMAGES / READ_MEDIA_VIDEO per Play policy) -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" tools:replace="android:maxSdkVersion" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="32" tools:ignore="ScopedStorage" tools:replace="android:maxSdkVersion" />
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" tools:node="remove" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Phone and call permissions -->

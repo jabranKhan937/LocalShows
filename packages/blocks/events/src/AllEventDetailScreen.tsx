@@ -791,13 +791,12 @@ export default class AllEventDetailScreen extends AllEventController {
         value: attributes?.location,
         onPress: () => this.openGoogleMaps(attributes),
       },
-      { icon: "home", label: "Address", value: fullAddress, onPress: null },
-      {
-        icon: "globe",
-        label: "Website",
-        value: attributes?.website,
-        onPress: () => this.openWebsiteURL(attributes?.website),
-      },
+      // {
+      //   icon: "globe",
+      //   label: "Website",
+      //   value: attributes?.website,
+      //   onPress: () => this.openWebsiteURL(attributes?.website),
+      // },
       {
         icon: "headphones",
         label: "Line up",
@@ -807,8 +806,7 @@ export default class AllEventDetailScreen extends AllEventController {
     ];
 
     const lineupDetail = details.find((d) => d.label === "Line up");
-    const addressDetail = details.find((d) => d.label === "Address");
-    const websiteDetail = details.find((d) => d.label === "Website");
+    // const websiteDetail = details.find((d) => d.label === "Website");
 
     return (
       <View style={this.styles.detailSection}>
@@ -847,9 +845,6 @@ export default class AllEventDetailScreen extends AllEventController {
 
         {this.renderVenueCard(attributes, fullAddress)}
 
-        {addressDetail
-          ? this.renderClickableItem(addressDetail, 3)
-          : null}
         {this.renderEventCreatorCategoryRow()}
         {this.renderDetailMetaRow(
           "music",
@@ -857,42 +852,121 @@ export default class AllEventDetailScreen extends AllEventController {
           this.getShowTypeDisplay(),
           "typeOfShowFlatlist",
         )}
-        {websiteDetail?.value
+        {/* {websiteDetail?.value
           ? this.renderClickableItem(websiteDetail, 4)
-          : null}
+          : null} */}
       </View>
+    );
+  };
+
+  renderVenueFollowButton = (attributes: any) => {
+    if (!this.state.authToken) return null;
+    const accountId = this.getVenueAccountId(attributes);
+    if (!accountId || this.isOwnVenueAccount(accountId)) return null;
+    return (
+      <TouchableOpacity
+        testID="venueFollowBtn"
+        style={[
+          this.styles.detailVenueFollowBtn,
+          this.state.venueFollowLoading ||
+          Boolean(this.state.lineupFollowLoadingMap?.[accountId])
+            ? { opacity: 0.6 }
+            : null,
+        ]}
+        onPress={this.handleVenueFollowPress}
+        disabled={
+          this.state.venueFollowLoading ||
+          Boolean(this.state.lineupFollowLoadingMap?.[accountId])
+        }
+        activeOpacity={0.8}
+      >
+        <Text style={this.styles.detailVenueFollowBtnText} numberOfLines={1}>
+          {this.getVenueFollowButtonLabel()}
+        </Text>
+      </TouchableOpacity>
+    );
+  };
+
+  renderVenueCreatorAvatar = (attributes: any) => {
+    const uri = this.getEventCreatorProfileImage();
+    const creatorId = this.getVenueAccountId(attributes);
+    const image = (
+      <FastImage
+        testID="eventCreatorAvatar"
+        source={
+          uri
+            ? {
+                uri,
+                priority: FastImage.priority.normal,
+              }
+            : defaultProfile
+        }
+        style={this.styles.detailVenueAvatar}
+        resizeMode={FastImage.resizeMode.cover}
+      />
+    );
+
+    if (!creatorId) {
+      return <View style={this.styles.detailVenueAvatarWrap}>{image}</View>;
+    }
+
+    return (
+      <TouchableOpacity
+        testID="eventCreatorAvatarBtn"
+        style={this.styles.detailVenueAvatarWrap}
+        onPress={() =>
+          this.openEventCreatorProfileForCategoryRow(
+            creatorId,
+            attributes?.event_creator?.account_type,
+          )
+        }
+        activeOpacity={0.8}
+      >
+        {image}
+      </TouchableOpacity>
     );
   };
 
   renderVenueCard = (attributes: any, fullAddress: string) => {
     const venueName = attributes?.location;
     if (!venueName && !fullAddress) return null;
+    const creatorId = this.getVenueAccountId(attributes);
     return (
       <View>
         <Text style={this.styles.detailSectionLabel}>VENUE</Text>
-        <TouchableOpacity
-          testID="clickableItem"
-          style={this.styles.detailVenueCard}
-          onPress={() => this.openGoogleMaps(attributes)}
-          activeOpacity={0.8}
-        >
-          <View style={this.styles.detailVenueIconWrap}>
-            <MaterialCommunityIcons
-              name="office-building"
-              size={22}
-              color={this.getHomeTheme().foreground}
-            />
-          </View>
-          <View style={this.styles.detailVenueTextWrap}>
-            <Text style={this.styles.detailVenueName} numberOfLines={1}>
-              {venueName || "Venue"}
-            </Text>
-            {fullAddress ? (
-              <Text style={this.styles.detailVenueAddress}>{fullAddress}</Text>
-            ) : null}
-          </View>
-          <Icon name="external-link" size={16} color={this.getHomeTheme().muted} />
-        </TouchableOpacity>
+        <View testID="clickableItem" style={this.styles.detailVenueCard}>
+          {this.renderVenueCreatorAvatar(attributes)}
+          {creatorId ? (
+            <TouchableOpacity
+              testID="venueDetailsProfileBtn"
+              style={this.styles.detailVenueTextWrap}
+              onPress={() =>
+                this.openEventCreatorProfileForCategoryRow(
+                  creatorId,
+                  attributes?.event_creator?.account_type,
+                )
+              }
+              activeOpacity={0.8}
+            >
+              <Text style={this.styles.detailVenueName} numberOfLines={1}>
+                {venueName || "Venue"}
+              </Text>
+              {fullAddress ? (
+                <Text style={this.styles.detailVenueAddress}>{fullAddress}</Text>
+              ) : null}
+            </TouchableOpacity>
+          ) : (
+            <View style={this.styles.detailVenueTextWrap}>
+              <Text style={this.styles.detailVenueName} numberOfLines={1}>
+                {venueName || "Venue"}
+              </Text>
+              {fullAddress ? (
+                <Text style={this.styles.detailVenueAddress}>{fullAddress}</Text>
+              ) : null}
+            </View>
+          )}
+          {this.renderVenueFollowButton(attributes)}
+        </View>
       </View>
     );
   };
@@ -1329,6 +1403,33 @@ export default class AllEventDetailScreen extends AllEventController {
     );
   };
 
+  renderLineupFollowButton = (item: any) => {
+    if (!this.state.authToken) return null;
+    const creatorId = this.getVenueAccountId();
+    if (creatorId && this.isOwnVenueAccount(creatorId)) return null;
+    const accountId = this.getLineupAccountId(item);
+    if (!accountId || this.isOwnVenueAccount(accountId)) return null;
+    const loading =
+      Boolean(this.state.lineupFollowLoadingMap?.[accountId]) ||
+      (this.isSameAsVenueAccount(accountId) && this.state.venueFollowLoading);
+    return (
+      <TouchableOpacity
+        testID="lineupFollowBtn"
+        style={[
+          this.styles.detailVenueFollowBtn,
+          loading ? { opacity: 0.6 } : null,
+        ]}
+        onPress={() => this.handleLineupFollowPress(accountId)}
+        disabled={loading}
+        activeOpacity={0.8}
+      >
+        <Text style={this.styles.detailVenueFollowBtnText} numberOfLines={1}>
+          {this.getLineupFollowButtonLabel(accountId)}
+        </Text>
+      </TouchableOpacity>
+    );
+  };
+
   renderLineUp = (detail: any) => {
     const { value } = detail;
 
@@ -1340,31 +1441,43 @@ export default class AllEventDetailScreen extends AllEventController {
         renderItem={({ item, index }) => {
           const isHeadliner = index === 0;
           return (
-            <TouchableOpacity
-              testID="lineup"
-              style={this.styles.detailLineupRow}
-              onPress={() => this.showProfile(item?.id, "Artist")}
-              activeOpacity={0.8}
-            >
-              <View
-                style={[
-                  this.styles.detailLineupIndex,
-                  isHeadliner && this.styles.detailLineupIndexActive,
-                ]}
+            <View style={this.styles.detailLineupRow}>
+              <TouchableOpacity
+                testID="lineup"
+                style={{ flex: 1, flexDirection: "row", alignItems: "center" }}
+                onPress={() => {
+                  const accountId = this.getLineupAccountId(item);
+                  if (!accountId) {
+                    return;
+                  }
+                  this.openEventCreatorProfileForCategoryRow(
+                    accountId,
+                    item?.account_type,
+                  );
+                }}
+                activeOpacity={0.8}
               >
-                <Text
+                <View
                   style={[
-                    this.styles.detailLineupIndexText,
-                    isHeadliner && this.styles.detailLineupIndexTextActive,
+                    this.styles.detailLineupIndex,
+                    isHeadliner && this.styles.detailLineupIndexActive,
                   ]}
                 >
-                  {index + 1}
+                  <Text
+                    style={[
+                      this.styles.detailLineupIndexText,
+                      isHeadliner && this.styles.detailLineupIndexTextActive,
+                    ]}
+                  >
+                    {index + 1}
+                  </Text>
+                </View>
+                <Text style={this.styles.detailLineupName}>
+                  {this.getLineupName(item)}
                 </Text>
-              </View>
-              <Text style={this.styles.detailLineupName}>
-                {this.getLineupName(item)}
-              </Text>
-            </TouchableOpacity>
+              </TouchableOpacity>
+              {isHeadliner ? this.renderLineupFollowButton(item) : null}
+            </View>
           );
         }}
       />
@@ -1373,111 +1486,83 @@ export default class AllEventDetailScreen extends AllEventController {
 
   renderMoreShowsAtVenue = () => {
     const moreShows = this.getMoreShowsAtVenue();
-    const creator = this.state.eventDetail?.attributes?.event_creator;
-    if (moreShows.length === 0 && !creator?.id) return null;
+    if (moreShows.length === 0) return null;
 
     return (
       <View style={{ marginTop: 16 }}>
-        {moreShows.length > 0 ? (
-          <>
-            <Text
-              style={[this.styles.detailSectionLabel, this.styles.detailSection]}
-            >
-              MORE SHOWS AT THIS VENUE
-            </Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={this.styles.detailMoreShowsRow}
-            >
-              {moreShows.map((show: any) => {
-                const data = show?.attributes || show;
-                const title =
-                  data?.event_title || data?.name || data?.band_name || "";
-                const dateValue = data?.date_of_the_show;
-                const dateLabel =
-                  dateValue === "2999-12-31"
-                    ? "TBD"
-                    : dateValue && moment.utc(dateValue).isSame(moment(), "day")
-                      ? "Tonight"
-                      : dateValue
-                        ? moment.utc(dateValue).format("ddd, MMM D")
-                        : "";
-                return (
-                  <TouchableOpacity
-                    key={String(show?.id || data?.id)}
-                    style={this.styles.detailMoreShowCard}
-                    onPress={() => {
-                      const launchShow = {
-                        ...(show?.attributes || show),
-                        id: show?.id || data?.id,
-                        type: show?.type || data?.type || "show",
-                        account_id: show?.account_id || data?.account_id,
-                      };
-                      this.handleEventLaunch(
-                        launchShow,
-                        data?.state || this.getDetailAttributes()?.state
-                      );
+        <Text
+          style={[this.styles.detailSectionLabel, this.styles.detailSection]}
+        >
+          MORE SHOWS AT THIS VENUE
+        </Text>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={this.styles.detailMoreShowsRow}
+        >
+          {moreShows.map((show: any) => {
+            const data = show?.attributes || show;
+            const title =
+              data?.event_title || data?.name || data?.band_name || "";
+            const dateValue = data?.date_of_the_show;
+            const dateLabel =
+              dateValue === "2999-12-31"
+                ? "TBD"
+                : dateValue && moment.utc(dateValue).isSame(moment(), "day")
+                  ? "Tonight"
+                  : dateValue
+                    ? moment.utc(dateValue).format("ddd, MMM D")
+                    : "";
+            return (
+              <TouchableOpacity
+                key={String(show?.id || data?.id)}
+                style={this.styles.detailMoreShowCard}
+                onPress={() => {
+                  const launchShow = {
+                    ...(show?.attributes || show),
+                    id: show?.id || data?.id,
+                    type: show?.type || data?.type || "show",
+                    account_id: show?.account_id || data?.account_id,
+                  };
+                  this.handleEventLaunch(
+                    launchShow,
+                    data?.state || this.getDetailAttributes()?.state
+                  );
+                }}
+                activeOpacity={0.85}
+              >
+                {data?.profile_image ? (
+                  <FastImage
+                    style={this.styles.detailMoreShowImage}
+                    source={{
+                      uri: data.profile_image,
+                      priority: FastImage.priority.normal,
                     }}
-                    activeOpacity={0.85}
-                  >
-                    {data?.profile_image ? (
-                      <FastImage
-                        style={this.styles.detailMoreShowImage}
-                        source={{
-                          uri: data.profile_image,
-                          priority: FastImage.priority.normal,
-                        }}
-                        resizeMode={FastImage.resizeMode.cover}
-                      />
-                    ) : (
-                      <View
-                        style={[
-                          this.styles.detailMoreShowImage,
-                          { backgroundColor: this.getHomeTheme().input },
-                        ]}
-                      />
-                    )}
-                    <View pointerEvents="none" style={this.styles.detailMoreShowFade} />
-                    <View style={this.styles.detailMoreShowMeta}>
-                      <Text style={this.styles.detailMoreShowTitle} numberOfLines={1}>
-                        {title}
-                      </Text>
-                      {dateLabel ? (
-                        <Text style={this.styles.detailMoreShowDate}>
-                          {dateLabel}
-                        </Text>
-                      ) : null}
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </>
-        ) : null}
-        {creator?.id ? (
-          <View style={this.styles.detailSection}>
-            <TouchableOpacity
-              style={this.styles.detailVenueProfileBtn}
-              onPress={() =>
-                this.openEventCreatorProfileForCategoryRow(
-                  String(creator?.id),
-                  creator?.account_type
-                )
-              }
-              activeOpacity={0.8}
-            >
-              <MaterialCommunityIcons
-                name="office-building"
-                size={18}
-                color={this.getHomeTheme().primary}
-              />
-              <Text style={this.styles.detailVenueProfileBtnText}>
-                View Venue Profile
-              </Text>
-            </TouchableOpacity>
-          </View>
-        ) : null}
+                    resizeMode={FastImage.resizeMode.cover}
+                  />
+                ) : (
+                  <View
+                    style={[
+                      this.styles.detailMoreShowImage,
+                      { backgroundColor: this.getHomeTheme().input },
+                    ]}
+                  />
+                )}
+                <View pointerEvents="none" style={this.styles.detailMoreShowFade} />
+                <View style={this.styles.detailMoreShowMeta}>
+                  <Text style={this.styles.detailMoreShowTitle} numberOfLines={1}>
+                    {title}
+                  </Text>
+                  {dateLabel ? (
+                    <Text style={this.styles.detailMoreShowDate}>
+                      {dateLabel}
+                    </Text>
+                  ) : null}
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
       </View>
     );
   };

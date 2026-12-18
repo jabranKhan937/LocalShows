@@ -25,6 +25,7 @@ import FontAwesome from 'react-native-vector-icons/FontAwesome';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import moment from 'moment';
 import FastImage from '../../../components/src/SafeFastImage';
+import { defaultProfile } from '../../user-profile-basic/src/assets';
 import {
   darkAllEventStyles,
   lightAllEventStyles,
@@ -644,12 +645,6 @@ export default class PostDetails extends PostCreationController {
     return this.renderVenueCard();
   };
 
-  renderAddress = () => {
-    const fullAddress = this.getFullAddress();
-    if (!this.state.address) return null;
-    return this.renderMetaRow('home', 'Address', fullAddress);
-  };
-
   renderDate = () => {
     return this.renderMetaRow('calendar', 'Date', this.state.dateOfShow);
   };
@@ -810,7 +805,16 @@ export default class PostDetails extends PostCreationController {
               <TouchableOpacity
                 testID="lineup"
                 style={this.eventStyles.detailLineupRow}
-                onPress={() => item.id !== '' && this.showProfile(item.id)}
+                onPress={() => {
+                  const accountId = this.getLineupAccountId(item);
+                  if (!accountId) {
+                    return;
+                  }
+                  this.openEventCreatorProfileForCategoryRow(
+                    accountId,
+                    item?.account_type,
+                  );
+                }}
                 activeOpacity={item.id === '' ? 1 : 0.8}
               >
                 <View
@@ -855,35 +859,86 @@ export default class PostDetails extends PostCreationController {
     );
   };
 
+  renderVenueCreatorAvatar = (attributes: any) => {
+    const uri = this.getEventCreatorProfileImage();
+    const creatorId = this.getVenueAccountId(attributes);
+    const image = (
+      <FastImage
+        testID="eventCreatorAvatar"
+        source={
+          uri
+            ? {
+                uri,
+                priority: FastImage.priority.normal,
+              }
+            : defaultProfile
+        }
+        style={this.eventStyles.detailVenueAvatar}
+        resizeMode={FastImage.resizeMode.cover}
+      />
+    );
+
+    if (!creatorId) {
+      return <View style={this.eventStyles.detailVenueAvatarWrap}>{image}</View>;
+    }
+
+    return (
+      <TouchableOpacity
+        testID="eventCreatorAvatarBtn"
+        style={this.eventStyles.detailVenueAvatarWrap}
+        onPress={() =>
+          this.openEventCreatorProfileForCategoryRow(
+            creatorId,
+            attributes?.event_creator?.account_type,
+          )
+        }
+        activeOpacity={0.8}
+      >
+        {image}
+      </TouchableOpacity>
+    );
+  };
+
   renderVenueCard = () => {
     if (!this.state.location && !this.state.address) return null;
+    const attributes = this.state.eventDetail?.attributes || {};
     const fullAddress = this.getFullAddress();
+    const creatorId = this.getVenueAccountId(attributes);
     return (
       <View>
         <Text style={this.eventStyles.detailSectionLabel}>VENUE</Text>
-        <TouchableOpacity
-          testID="openMap"
-          style={this.eventStyles.detailVenueCard}
-          onPress={() => this.openGoogleMaps()}
-          activeOpacity={0.8}
-        >
-          <View style={this.eventStyles.detailVenueIconWrap}>
-            <MaterialCommunityIcons
-              name="office-building"
-              size={22}
-              color={this.getDetailTheme().foreground}
-            />
-          </View>
-          <View style={this.eventStyles.detailVenueTextWrap}>
-            <Text style={this.eventStyles.detailVenueName} numberOfLines={1}>
-              {this.state.location || 'Venue'}
-            </Text>
-            {fullAddress ? (
-              <Text style={this.eventStyles.detailVenueAddress}>{fullAddress}</Text>
-            ) : null}
-          </View>
-          <Icon name="external-link" size={16} color={this.getDetailTheme().muted} />
-        </TouchableOpacity>
+        <View testID="openMap" style={this.eventStyles.detailVenueCard}>
+          {this.renderVenueCreatorAvatar(attributes)}
+          {creatorId ? (
+            <TouchableOpacity
+              testID="venueDetailsProfileBtn"
+              style={this.eventStyles.detailVenueTextWrap}
+              onPress={() =>
+                this.openEventCreatorProfileForCategoryRow(
+                  creatorId,
+                  attributes?.event_creator?.account_type,
+                )
+              }
+              activeOpacity={0.8}
+            >
+              <Text style={this.eventStyles.detailVenueName} numberOfLines={1}>
+                {this.state.location || 'Venue'}
+              </Text>
+              {fullAddress ? (
+                <Text style={this.eventStyles.detailVenueAddress}>{fullAddress}</Text>
+              ) : null}
+            </TouchableOpacity>
+          ) : (
+            <View style={this.eventStyles.detailVenueTextWrap}>
+              <Text style={this.eventStyles.detailVenueName} numberOfLines={1}>
+                {this.state.location || 'Venue'}
+              </Text>
+              {fullAddress ? (
+                <Text style={this.eventStyles.detailVenueAddress}>{fullAddress}</Text>
+              ) : null}
+            </View>
+          )}
+        </View>
       </View>
     );
   };
@@ -1584,7 +1639,6 @@ export default class PostDetails extends PostCreationController {
           {this.renderLineup()}
           {this.renderDescription()}
           {this.renderVenueCard()}
-          {this.renderAddress()}
           {this.renderEndDate()}
           {this.renderEventCreatorCategoryRow()}
           {this.renderShowType()}

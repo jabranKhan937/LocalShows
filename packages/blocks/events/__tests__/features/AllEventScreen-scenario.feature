@@ -80,6 +80,32 @@ Feature: AllEventScreen
         When The screen is loaded for a guest user with only posts
         Then Nothing should be showed to the guest user
 
+    Scenario: Heart fills as soon as the user taps it
+        Given I am a User loading AllEventScreen
+        When I navigate to the AllEventScreen
+        When the user likes a swimming show from the home feed
+        Then the heart is filled before the like API responds
+        When the like API succeeds
+        Then the heart stays filled
+        When the user taps the filled heart
+        Then the heart is unfilled before the like API responds
+
+    Scenario: This Week filter hides next week shows
+        Given I am a User loading AllEventScreen
+        When I navigate to the AllEventScreen
+        When This Week is selected and the feed has this week and next week shows
+        Then only this week shows are listed
+        When Next Week is selected
+        Then only next week shows are listed
+
+    Scenario: Tonight filter hides posts when there are no shows
+        Given I am a User loading AllEventScreen
+        When I navigate to the AllEventScreen
+        When Tonight is selected and the feed only has posts
+        Then posts are hidden and no shows is shown
+        When Tonight is selected and the feed has a show and a post
+        Then the post stays in the feed
+
     Scenario: Logged out user sees signup banner below filters
         Given I am a User loading AllEventScreen
         When I navigate to the AllEventScreen

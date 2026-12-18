@@ -27,6 +27,8 @@ import {
   PROFILE_THEME_STORAGE_KEY,
 } from '../../utilities/src/Colors';
 
+export const baseURL = require('../../../framework/src/config.js').baseURL;
+
 const months = [
   'Jan',
   'Feb',
@@ -153,6 +155,13 @@ interface S {
   showRulesMoreModal: boolean;
   isPreviewStep: boolean;
   isDarkMode: boolean;
+  venueFollowing: boolean;
+  venueFollowsMe: boolean;
+  venueFollowLoading: boolean;
+  venueCreatorProfileImage: string;
+  lineupFollowingMap: Record<string, boolean>;
+  lineupFollowsMeMap: Record<string, boolean>;
+  lineupFollowLoadingMap: Record<string, boolean>;
 }
 
 interface SS {
@@ -191,6 +200,13 @@ export default class PostCreationCommonController extends BlockComponent<
   getEventFeaturesAPICallID: string = '';
   markAsSoldoutAPICallID: any;
   getUserProfileAPICallId: any;
+  venueFollowApiCallId: any;
+  venueFollowStatusApiCallId: any;
+  venueFollowerListApiCallId: any;
+  venueFollowRevertTo: boolean = false;
+  venueFollowRequestInFlight: boolean = false;
+  lineupFollowStatusCallIds: Record<string, string> = {};
+  lineupFollowCallIds: Record<string, { accountId: string; revertTo: boolean }> = {};
   profileThemeListener: { remove: () => void } | null = null;
 
   /** When userRole is venue or accountType is one of these, auto-fill location from first_name.
@@ -313,6 +329,13 @@ export default class PostCreationCommonController extends BlockComponent<
       showRulesMoreModal: false,
       isPreviewStep: false,
       isDarkMode: true,
+      venueFollowing: false,
+      venueFollowsMe: false,
+      venueFollowLoading: false,
+      venueCreatorProfileImage: '',
+      lineupFollowingMap: {},
+      lineupFollowsMeMap: {},
+      lineupFollowLoadingMap: {},
     };
 
     console.disableYellowBox = true;
@@ -539,6 +562,25 @@ export default class PostCreationCommonController extends BlockComponent<
           'Error',
           'Failed to mark show as sold out. Please try again.',
         );
+      } else if (apiRequestCallId === this.venueFollowApiCallId) {
+        this.venueFollowRequestInFlight = false;
+        this.setState({
+          venueFollowing: this.venueFollowRevertTo,
+          venueFollowLoading: false,
+        });
+      } else if (this.lineupFollowCallIds[apiRequestCallId]) {
+        const meta = this.lineupFollowCallIds[apiRequestCallId];
+        delete this.lineupFollowCallIds[apiRequestCallId];
+        this.setState(prevState => ({
+          lineupFollowingMap: {
+            ...prevState.lineupFollowingMap,
+            [meta.accountId]: meta.revertTo,
+          },
+          lineupFollowLoadingMap: {
+            ...prevState.lineupFollowLoadingMap,
+            [meta.accountId]: false,
+          },
+        }));
       } else {
         this.setState({ refresh: false });
         this.parseApiErrorResponse(errorReponse);
@@ -555,6 +597,18 @@ export default class PostCreationCommonController extends BlockComponent<
     if (genreMeta && apiRequestCallId !== this.getGenreAPICallID) {
       this.genreRequestMeta.delete(String(apiRequestCallId));
       this.handleGenreApiResponse(responseJson, genreMeta);
+      return;
+    }
+    if (this.lineupFollowStatusCallIds[apiRequestCallId]) {
+      const accountId = this.lineupFollowStatusCallIds[apiRequestCallId];
+      delete this.lineupFollowStatusCallIds[apiRequestCallId];
+      this.handleLineupFollowStatusApiResponse(responseJson, accountId);
+      return;
+    }
+    if (this.lineupFollowCallIds[apiRequestCallId]) {
+      const meta = this.lineupFollowCallIds[apiRequestCallId];
+      delete this.lineupFollowCallIds[apiRequestCallId];
+      this.handleLineupFollowApiResponse(responseJson, meta);
       return;
     }
     switch (apiRequestCallId) {
@@ -618,6 +672,15 @@ export default class PostCreationCommonController extends BlockComponent<
         break;
       case this.getUserProfileAPICallId:
         this.handleUserProfileAPIResponse(responseJson);
+        break;
+      case this.venueFollowApiCallId:
+        this.handleVenueFollowApiResponse(responseJson);
+        break;
+      case this.venueFollowStatusApiCallId:
+        this.handleVenueFollowStatusApiResponse(responseJson);
+        break;
+      case this.venueFollowerListApiCallId:
+        this.handleVenueFollowerListApiResponse(responseJson);
         break;
       case this.markAsSoldoutAPICallID:
         console.log('=== markAsSoldoutAPICallID response received ===');
@@ -1428,6 +1491,12 @@ export default class PostCreationCommonController extends BlockComponent<
         ).filter(Boolean),
         rulesRegulations: attributes.rules_regulations || attributes.custom_rules || '',
         rosterLineUpList: rosterLineups,
+        venueFollowing: this.readVenueFollowingFlag(attributes),
+        venueFollowsMe: this.readVenueFollowsMeFlag(attributes),
+        venueFollowLoading: false,
+        venueCreatorProfileImage: this.readCreatorProfileImage(
+          attributes?.event_creator,
+        ),
       },
       () => {
         if (selectedStateKey) {
@@ -1443,6 +1512,8 @@ export default class PostCreationCommonController extends BlockComponent<
             this.getGenreListAPI(typeId);
           }
         });
+        this.loadVenueFollowStatus();
+        this.loadLineupFollowStatuses();
       },
     );
   };
@@ -1471,7 +1542,42 @@ export default class PostCreationCommonController extends BlockComponent<
 
   handleLineUpResponse = (responseJson: any) => {
     if (!responseJson.errors) {
-      this.setState({ lineUpList: responseJson.data });
+      const list = Array.isArray(responseJson.data) ? responseJson.data : [];
+      this.setState(
+        prevState => {
+          const existingLineups = prevState.selectedLineUp;
+          if (
+            !prevState.eventId ||
+            !Array.isArray(existingLineups) ||
+            existingLineups.length === 0
+          ) {
+            return { lineUpList: list } as any;
+          }
+          const updatedLineups = existingLineups.map((entry: any) => {
+            if (entry?.id != null && entry.id !== '') return entry;
+            const name =
+              typeof entry === 'string'
+                ? entry
+                : entry?.first_name || entry?.name || '';
+            const match = list.find(
+              (band: any) =>
+                band?.first_name &&
+                String(band.first_name).trim().toLowerCase() ===
+                  String(name).trim().toLowerCase(),
+            );
+            return match || entry;
+          });
+          return {
+            lineUpList: list,
+            selectedLineUp: updatedLineups,
+          } as any;
+        },
+        () => {
+          if (this.state.eventId) {
+            this.loadLineupFollowStatuses();
+          }
+        },
+      );
     } else {
       this.parseApiErrorResponse(responseJson);
     }
@@ -2941,6 +3047,583 @@ export default class PostCreationCommonController extends BlockComponent<
     message.addData(getName(MessageEnum.NavigationPropsMessage), this.props);
     message.addData(getName(MessageEnum.NavigationTargetMessage), screen);
     this.send(message);
+  };
+
+  getVenueAccountId = (attributes?: any) => {
+    const attrs = attributes || this.state.eventDetail?.attributes || {};
+    const creator = attrs.event_creator;
+    const id =
+      creator?.id ??
+      creator?.account_id ??
+      creator?.attributes?.id ??
+      creator?.attributes?.account_id ??
+      attrs.account_id;
+    if (id == null || id === '') return '';
+    return String(id);
+  };
+
+  isOwnVenueAccount = (accountId: string) => {
+    const userId = String(this.state.currentUserId || '');
+    return Boolean(userId) && userId === String(accountId);
+  };
+
+  resolveEventMediaUrl = (value: any): string => {
+    if (!value) {
+      return '';
+    }
+    if (typeof value === 'object') {
+      return this.resolveEventMediaUrl(value.url || value.uri || value.image);
+    }
+    if (typeof value !== 'string') {
+      return '';
+    }
+    let trimmed = value.trim();
+    if (!trimmed || trimmed === 'null' || trimmed === 'undefined') {
+      return '';
+    }
+    if (
+      /default[_-]?profile|placeholder|missing\.png|person\.png/i.test(trimmed)
+    ) {
+      return '';
+    }
+    if (trimmed.startsWith('//')) {
+      trimmed = `https:${trimmed}`;
+    } else if (trimmed.startsWith('/') || trimmed.startsWith('rails/')) {
+      const origin = String(baseURL || '').replace(/\/$/, '');
+      trimmed = `${origin}/${trimmed.replace(/^\//, '')}`;
+    }
+    return trimmed.replace(/^(https?:\/\/[^/]+)\/\//, '$1/');
+  };
+
+  readCreatorProfileImage = (source: any): string => {
+    if (!source || typeof source !== 'object') {
+      return '';
+    }
+    const nested = source.attributes || source.data?.attributes || {};
+    const candidates = [
+      source.profile_image,
+      source.profile_image_url,
+      source.photo,
+      source.avatar,
+      source.image,
+      source.band_profile_image,
+      nested.profile_image,
+      nested.profile_image_url,
+      nested.photo,
+      nested.avatar,
+      nested.band_profile_image,
+    ];
+    for (const candidate of candidates) {
+      const uri = this.resolveEventMediaUrl(candidate);
+      if (uri) {
+        return uri;
+      }
+    }
+    return '';
+  };
+
+  getEventCreatorProfileImage = () => {
+    const stored = this.resolveEventMediaUrl(
+      this.state.venueCreatorProfileImage,
+    );
+    if (stored) {
+      return stored;
+    }
+    const attrs = this.state.eventDetail?.attributes || {};
+    const fromCreator = this.readCreatorProfileImage(attrs.event_creator);
+    if (fromCreator) {
+      return fromCreator;
+    }
+    return '';
+  };
+
+  readVenueFollowingFlag = (attributes: any) => {
+    const creator = attributes?.event_creator || {};
+    const raw =
+      creator.follow ??
+      creator.is_following ??
+      creator.attributes?.follow ??
+      creator.attributes?.is_following ??
+      attributes?.follow ??
+      attributes?.is_following;
+    return this.isFollowFlagTrue(raw);
+  };
+
+  readVenueFollowsMeFlag = (source: any) => {
+    const creator = source?.event_creator || source || {};
+    const raw =
+      creator.follows_me ??
+      creator.followed_by ??
+      creator.is_follower ??
+      creator.follows_you ??
+      creator.attributes?.follows_me ??
+      creator.attributes?.followed_by ??
+      creator.attributes?.is_follower ??
+      source?.follows_me ??
+      source?.followed_by ??
+      source?.is_follower ??
+      source?.follows_you;
+    return this.isFollowFlagTrue(raw);
+  };
+
+  isFollowFlagTrue = (raw: any) =>
+    raw === true || raw === 'true' || raw === 1 || raw === '1';
+
+  getVenueFollowButtonLabel = () => {
+    if (this.state.venueFollowing) return 'Unfollow';
+    if (this.state.venueFollowsMe) return 'Follow Back';
+    return 'Follow';
+  };
+
+  loadVenueFollowStatus = async () => {
+    const accountId = this.getVenueAccountId();
+    if (!accountId) return;
+
+    const authToken =
+      this.state.token || (await getStorageData('authToken'));
+
+    const requestMessage = new Message(
+      getName(MessageEnum.RestAPIRequestMessage),
+    );
+    this.venueFollowStatusApiCallId = requestMessage.messageId;
+
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIResponceEndPointMessage),
+      `${configJSON.showUserProfileEndPoint}?id=${accountId}`,
+    );
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIRequestHeaderMessage),
+      JSON.stringify({
+        'Content-Type': configJSON.validationApiContentType,
+        ...(authToken ? { token: authToken } : {}),
+      }),
+    );
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIRequestMethodMessage),
+      configJSON.validationApiMethodType,
+    );
+
+    runEngine.sendMessage(requestMessage.id, requestMessage);
+    if (authToken && !this.isOwnVenueAccount(accountId)) {
+      this.loadVenueFollowsMeStatus(authToken);
+    }
+  };
+
+  loadVenueFollowsMeStatus = async (authToken?: string | null) => {
+    const venueId = this.getVenueAccountId();
+    if (!venueId || this.isOwnVenueAccount(venueId)) {
+      this.setState({ venueFollowsMe: false });
+      return;
+    }
+
+    const token =
+      authToken || this.state.token || (await getStorageData('authToken'));
+    const userId =
+      this.state.currentUserId || (await getStorageData('user_id'));
+    if (!token || !userId) return;
+
+    const requestMessage = new Message(
+      getName(MessageEnum.RestAPIRequestMessage),
+    );
+    this.venueFollowerListApiCallId = requestMessage.messageId;
+
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIResponceEndPointMessage),
+      `${configJSON.followerListEndPoint}?account_id=${userId}`,
+    );
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIRequestHeaderMessage),
+      JSON.stringify({
+        'Content-Type': configJSON.validationApiContentType,
+        token,
+      }),
+    );
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIRequestMethodMessage),
+      configJSON.validationApiMethodType,
+    );
+
+    runEngine.sendMessage(requestMessage.id, requestMessage);
+  };
+
+  handleVenueFollowerListApiResponse = (responseJson: any) => {
+    if (responseJson?.errors) {
+      this.setState({ venueFollowsMe: false });
+      return;
+    }
+    const list = Array.isArray(responseJson)
+      ? responseJson
+      : Array.isArray(responseJson?.data)
+        ? responseJson.data
+        : null;
+    if (!list) return;
+
+    const venueId = this.getVenueAccountId();
+    const followsMe = venueId
+      ? list.some((item: any) => {
+          const attrs = item?.attributes || {};
+          if (String(attrs.current_user_id ?? '') !== String(venueId)) return false;
+          const confirmed = attrs.confirmed;
+          return confirmed !== false && confirmed !== 'false';
+        })
+      : false;
+
+    const lineupFollowsMeUpdates: Record<string, boolean> = {};
+    list.forEach((item: any) => {
+      const attrs = item?.attributes || {};
+      const followerId = String(attrs.current_user_id ?? '');
+      const confirmed = attrs.confirmed;
+      if (followerId && confirmed !== false && confirmed !== 'false') {
+        lineupFollowsMeUpdates[followerId] = true;
+      }
+    });
+
+    this.setState(prevState => ({
+      venueFollowsMe: followsMe,
+      lineupFollowsMeMap: {
+        ...prevState.lineupFollowsMeMap,
+        ...lineupFollowsMeUpdates,
+      },
+    }));
+  };
+
+  handleVenueFollowStatusApiResponse = (responseJson: any) => {
+    if (this.venueFollowRequestInFlight) return;
+    if (responseJson == null || responseJson.errors) return;
+    const attrs =
+      responseJson.data?.attributes || responseJson.attributes || {};
+    const profileImage = this.readCreatorProfileImage(attrs);
+    const nextState: {
+      venueCreatorProfileImage?: string;
+      venueFollowing?: boolean;
+      venueFollowsMe?: boolean;
+    } = {};
+    if (profileImage) {
+      nextState.venueCreatorProfileImage = profileImage;
+    }
+    if (!this.isOwnVenueAccount(this.getVenueAccountId())) {
+      const raw = attrs.follow ?? attrs.is_following;
+      nextState.venueFollowing = this.isFollowFlagTrue(raw);
+      if (this.readVenueFollowsMeFlag(attrs)) {
+        nextState.venueFollowsMe = true;
+      }
+    }
+    if (Object.keys(nextState).length > 0) {
+      this.setState(nextState);
+    }
+  };
+
+  handleVenueFollowPress = async () => {
+    const accountId = this.getVenueAccountId();
+    if (!accountId || this.state.venueFollowLoading) return;
+
+    const authToken =
+      this.state.token || (await getStorageData('authToken'));
+    if (!authToken) return;
+
+    const currentlyFollowing = this.state.venueFollowing;
+    this.venueFollowRevertTo = currentlyFollowing;
+    this.venueFollowRequestInFlight = true;
+    this.setState({
+      venueFollowing: !currentlyFollowing,
+      venueFollowLoading: true,
+    });
+
+    const apiRequestMessage = new Message(
+      getName(MessageEnum.RestAPIRequestMessage),
+    );
+    this.venueFollowApiCallId = apiRequestMessage.messageId;
+
+    apiRequestMessage.addData(
+      getName(MessageEnum.RestAPIResponceEndPointMessage),
+      currentlyFollowing
+        ? `${configJSON.createFollowApiEndpoint}/${accountId}`
+        : configJSON.createFollowApiEndpoint,
+    );
+    apiRequestMessage.addData(
+      getName(MessageEnum.RestAPIRequestHeaderMessage),
+      JSON.stringify({
+        'Content-Type': configJSON.validationApiContentType,
+        token: authToken,
+      }),
+    );
+    apiRequestMessage.addData(
+      getName(MessageEnum.RestAPIRequestMethodMessage),
+      currentlyFollowing
+        ? configJSON.deleteMethodType
+        : configJSON.PostAPiMethod,
+    );
+
+    if (!currentlyFollowing) {
+      apiRequestMessage.addData(
+        getName(MessageEnum.RestAPIRequestBodyMessage),
+        JSON.stringify({
+          data: {
+            attributes: {
+              account_id: parseInt(accountId, 10),
+            },
+          },
+        }),
+      );
+    }
+
+    runEngine.sendMessage(apiRequestMessage.id, apiRequestMessage);
+  };
+
+  handleVenueFollowApiResponse = (responseJson: any) => {
+    this.venueFollowRequestInFlight = false;
+    if (responseJson?.errors) {
+      this.setState({
+        venueFollowing: this.venueFollowRevertTo,
+        venueFollowLoading: false,
+      });
+      Alert.alert('Unable to update follow', 'Please try again.');
+      return;
+    }
+    this.setState({ venueFollowLoading: false });
+  };
+
+  accountNamesMatch = (left: any, right: any) => {
+    const a = String(left || '').trim().toLowerCase();
+    const b = String(right || '').trim().toLowerCase();
+    return Boolean(a) && a === b;
+  };
+
+  lineupDisplayName = (item: any) => {
+    if (!item) return '';
+    if (typeof item === 'string') return item.trim();
+    return String(
+      item.first_name ||
+        item.name ||
+        item.band_name ||
+        item.attributes?.first_name ||
+        item.attributes?.name ||
+        '',
+    ).trim();
+  };
+
+  getEventCreatorDisplayName = (attributes?: any) => {
+    const attrs = attributes || this.state.eventDetail?.attributes || {};
+    const creator = attrs.event_creator || {};
+    const nested = creator.attributes || {};
+    const direct = String(
+      creator.first_name ||
+        creator.name ||
+        creator.band_name ||
+        nested.first_name ||
+        nested.name ||
+        nested.band_name ||
+        '',
+    ).trim();
+    if (direct) return direct;
+    const creatorId = this.getVenueAccountId(attrs);
+    if (!creatorId) return '';
+    const band = (this.state.lineUpList || []).find((entry: any) => {
+      const bandId = String(
+        entry?.id ?? entry?.account_id ?? entry?.attributes?.id ?? '',
+      );
+      return bandId === creatorId;
+    });
+    return this.lineupDisplayName(band);
+  };
+
+  preferredLineupAccountId = (name: string, attributes?: any) => {
+    const attrs = attributes || this.state.eventDetail?.attributes || {};
+    const creatorId = this.getVenueAccountId(attrs);
+    if (
+      creatorId &&
+      this.accountNamesMatch(name, this.getEventCreatorDisplayName(attrs))
+    ) {
+      return creatorId;
+    }
+    const showAccountId = String(attrs.account_id ?? '');
+    const matches = (this.state.lineUpList || []).filter((band: any) =>
+      this.accountNamesMatch(this.lineupDisplayName(band), name),
+    );
+    const preferred = matches.find((band: any) => {
+      const bandId = String(
+        band?.id ?? band?.account_id ?? band?.attributes?.id ?? '',
+      );
+      return Boolean(bandId) && (bandId === creatorId || bandId === showAccountId);
+    });
+    if (!preferred) return '';
+    return String(
+      preferred.id ?? preferred.account_id ?? preferred.attributes?.id,
+    );
+  };
+
+  getLineupAccountId = (item: any): string => {
+    const preferredId = this.preferredLineupAccountId(
+      this.lineupDisplayName(item),
+    );
+    if (preferredId) return preferredId;
+    if (!item || typeof item !== 'object') return '';
+    const id =
+      item.id ??
+      item.account_id ??
+      item.attributes?.id ??
+      item.attributes?.account_id;
+    if (id == null || id === '') return '';
+    return String(id);
+  };
+
+  getLineupFollowButtonLabel = (accountId: string) => {
+    if (this.state.lineupFollowingMap?.[accountId]) return 'Unfollow';
+    if (this.state.lineupFollowsMeMap?.[accountId]) return 'Follow Back';
+    return 'Follow';
+  };
+
+  loadLineupFollowStatuses = async () => {
+    const authToken =
+      this.state.token || (await getStorageData('authToken'));
+    if (!authToken) return;
+
+    const lineups = this.state.selectedLineUp;
+    if (!Array.isArray(lineups) || lineups.length === 0) return;
+
+    const headlinerId = this.getLineupAccountId(lineups[0]);
+    if (!headlinerId || this.isOwnVenueAccount(headlinerId)) return;
+
+    const requestMessage = new Message(
+      getName(MessageEnum.RestAPIRequestMessage),
+    );
+    this.lineupFollowStatusCallIds[requestMessage.messageId] = headlinerId;
+
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIResponceEndPointMessage),
+      `${configJSON.showUserProfileEndPoint}?id=${headlinerId}`,
+    );
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIRequestHeaderMessage),
+      JSON.stringify({
+        'Content-Type': configJSON.validationApiContentType,
+        token: authToken,
+      }),
+    );
+    requestMessage.addData(
+      getName(MessageEnum.RestAPIRequestMethodMessage),
+      configJSON.validationApiMethodType,
+    );
+
+    runEngine.sendMessage(requestMessage.id, requestMessage);
+  };
+
+  handleLineupFollowStatusApiResponse = (
+    responseJson: any,
+    accountId: string,
+  ) => {
+    if (responseJson == null || responseJson.errors) return;
+    const attrs =
+      responseJson.data?.attributes || responseJson.attributes || {};
+    const raw = attrs.follow ?? attrs.is_following;
+    const isFollowing = this.isFollowFlagTrue(raw);
+    const followsMe = this.readVenueFollowsMeFlag(attrs);
+
+    this.setState(prevState => ({
+      lineupFollowingMap: {
+        ...prevState.lineupFollowingMap,
+        [accountId]: isFollowing,
+      },
+      ...(followsMe
+        ? {
+            lineupFollowsMeMap: {
+              ...prevState.lineupFollowsMeMap,
+              [accountId]: true,
+            },
+          }
+        : {}),
+    }));
+  };
+
+  handleLineupFollowPress = async (accountId: string) => {
+    if (!accountId || this.state.lineupFollowLoadingMap?.[accountId]) return;
+
+    const authToken =
+      this.state.token || (await getStorageData('authToken'));
+    if (!authToken) return;
+
+    const currentlyFollowing = Boolean(
+      this.state.lineupFollowingMap?.[accountId],
+    );
+    this.setState(prevState => ({
+      lineupFollowingMap: {
+        ...prevState.lineupFollowingMap,
+        [accountId]: !currentlyFollowing,
+      },
+      lineupFollowLoadingMap: {
+        ...prevState.lineupFollowLoadingMap,
+        [accountId]: true,
+      },
+    }));
+
+    const apiRequestMessage = new Message(
+      getName(MessageEnum.RestAPIRequestMessage),
+    );
+    this.lineupFollowCallIds[apiRequestMessage.messageId] = {
+      accountId,
+      revertTo: currentlyFollowing,
+    };
+
+    apiRequestMessage.addData(
+      getName(MessageEnum.RestAPIResponceEndPointMessage),
+      currentlyFollowing
+        ? `${configJSON.createFollowApiEndpoint}/${accountId}`
+        : configJSON.createFollowApiEndpoint,
+    );
+    apiRequestMessage.addData(
+      getName(MessageEnum.RestAPIRequestHeaderMessage),
+      JSON.stringify({
+        'Content-Type': configJSON.validationApiContentType,
+        token: authToken,
+      }),
+    );
+    apiRequestMessage.addData(
+      getName(MessageEnum.RestAPIRequestMethodMessage),
+      currentlyFollowing
+        ? configJSON.deleteMethodType
+        : configJSON.PostAPiMethod,
+    );
+
+    if (!currentlyFollowing) {
+      apiRequestMessage.addData(
+        getName(MessageEnum.RestAPIRequestBodyMessage),
+        JSON.stringify({
+          data: {
+            attributes: {
+              account_id: parseInt(accountId, 10),
+            },
+          },
+        }),
+      );
+    }
+
+    runEngine.sendMessage(apiRequestMessage.id, apiRequestMessage);
+  };
+
+  handleLineupFollowApiResponse = (
+    responseJson: any,
+    meta: { accountId: string; revertTo: boolean },
+  ) => {
+    if (responseJson?.errors) {
+      this.setState(prevState => ({
+        lineupFollowingMap: {
+          ...prevState.lineupFollowingMap,
+          [meta.accountId]: meta.revertTo,
+        },
+        lineupFollowLoadingMap: {
+          ...prevState.lineupFollowLoadingMap,
+          [meta.accountId]: false,
+        },
+      }));
+      Alert.alert('Unable to update follow', 'Please try again.');
+      return;
+    }
+    this.setState(prevState => ({
+      lineupFollowLoadingMap: {
+        ...prevState.lineupFollowLoadingMap,
+        [meta.accountId]: false,
+      },
+    }));
   };
 
   handleLineupTxt = (text: string) => {

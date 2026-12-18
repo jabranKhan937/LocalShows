@@ -88,4 +88,6 @@ exports.emptyGenre= 'Please select a genre';
 exports.genreEndPoint = '/bx_block_categories/categories/all_subcategories?category_id='
 exports.allBandsEndpoint = "bx_block_categories/band_artists/all_band_artists"
 exports.showUserProfileEndPoint = "/account_block/show_user_profile"
+exports.createFollowApiEndpoint = "/bx_block_favourites/follows";
+exports.followerListEndPoint = "/bx_block_favourites/follows/follower_list";
 // Customizable Area End

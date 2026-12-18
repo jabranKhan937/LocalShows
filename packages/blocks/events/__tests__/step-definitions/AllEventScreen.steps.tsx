@@ -5,6 +5,7 @@ import * as helpers from "../../../../framework/src/Helpers";
 import React from "react";
 import AllEventScreen from "../../src/AllEventScreen";
 import ArtistsToWatchAllScreen from "../../src/ArtistsToWatchAllScreen";
+import HotVenuesAllScreen from "../../src/HotVenuesAllScreen";
 import { Platform } from "react-native";
 import { runEngine } from "../../../../framework/src/RunEngine";
 import { Message } from "../../../../framework/src/Message";
@@ -928,6 +929,10 @@ defineFeature(feature, (test) => {
         (node) => node.prop("testID") === "searchText"
       ).simulate("changeText", "searchText");
       expect(instance.state.searchText).toBe("searchText")
+      allEventScreen.findWhere(
+        (node) => node.prop("testID") === "searchTextClear"
+      ).first().simulate("press");
+      expect(instance.state.searchText).toBe("")
     })
     
     then("Render flatlist for guest user", () => {
@@ -1899,6 +1904,234 @@ defineFeature(feature, (test) => {
     });
   })
 
+  test("Heart fills as soon as the user taps it", ({ given, when, then }) => {
+    let allEventScreen: ShallowWrapper;
+    let instance: AllEventScreen;
+    const swimmingShowFromApi = mockResponse.data[0].UP.find(
+      (item: { type?: string; id?: number }) => item.type === "show" && item.id === 179
+    );
+
+    const listedShow = () =>
+      instance.state.authenticatedEventsList[0].shows[0];
+
+    given("I am a User loading AllEventScreen", () => {
+      allEventScreen = shallow(<AllEventScreen {...screenProps} />);
+    });
+
+    when("I navigate to the AllEventScreen", () => {
+      instance = allEventScreen.instance() as AllEventScreen;
+    });
+
+    when("the user likes a swimming show from the home feed", async () => {
+      const show = {
+        ...swimmingShowFromApi,
+        like_by_me: false,
+        likes_count: 0,
+      };
+      const feedGroups = [
+        {
+          state_name: "California",
+          shows: [show],
+        },
+      ];
+      instance.setState({
+        authToken: "authToken",
+        selectedState: "All",
+        selectedSortBy: "",
+        authenticatedEventsList: feedGroups,
+        filteredEventList: feedGroups,
+      });
+      await instance.handleLike(show.id, "show");
+    });
+
+    then("the heart is filled before the like API responds", () => {
+      expect(listedShow().like_by_me).toBe(true);
+      expect(listedShow().likes_count).toBe(1);
+      const card = shallow(instance.renderShowItem(listedShow(), { state_name: "California" }));
+      const heart = card.findWhere((node) => node.prop("testID") === "likeBtn").first();
+      expect(heart.find("Image").first().prop("source")).toBe(
+        require("../../../../mobile/assets/images/favourite_filled.png")
+      );
+    });
+
+    when("the like API succeeds", () => {
+      const likeResponse = new Message(getName(MessageEnum.RestAPIResponceMessage));
+      likeResponse.addData(
+        getName(MessageEnum.RestAPIResponceDataMessage),
+        instance.postLikeDislikeEventApiCallId
+      );
+      likeResponse.addData(getName(MessageEnum.RestAPIResponceSuccessMessage), {
+        message: "Successfully destroy",
+      });
+      runEngine.sendMessage("Unit Test", likeResponse);
+    });
+
+    then("the heart stays filled", () => {
+      expect(listedShow().like_by_me).toBe(true);
+      expect(listedShow().likes_count).toBe(1);
+    });
+
+    when("the user taps the filled heart", async () => {
+      await instance.handleLike(listedShow().id, "show");
+    });
+
+    then("the heart is unfilled before the like API responds", () => {
+      expect(listedShow().like_by_me).toBe(false);
+      expect(listedShow().likes_count).toBe(0);
+      const card = shallow(instance.renderShowItem(listedShow(), { state_name: "California" }));
+      const heart = card.findWhere((node) => node.prop("testID") === "likeBtn").first();
+      expect(heart.find("Image").first().prop("source")).toBe(
+        require("../../../../mobile/assets/images/image_favorite.png")
+      );
+    });
+  });
+
+  test("This Week filter hides next week shows", ({ given, when, then }) => {
+    let allEventScreen: ShallowWrapper;
+    let instance: AllEventScreen;
+    const swimmingShowFromApi = mockResponse.data[0].UP.find(
+      (item: { type?: string; id?: number }) => item.type === "show" && item.id === 179
+    );
+
+    const calendarDate = (weekOffset: number, daysAfterMonday: number) => {
+      const date = new Date();
+      date.setHours(12, 0, 0, 0);
+      const weekday = date.getDay();
+      const mondayOffset = weekday === 0 ? -6 : 1 - weekday;
+      date.setDate(date.getDate() + mondayOffset + weekOffset * 7 + daysAfterMonday);
+      const month = String(date.getMonth() + 1).padStart(2, "0");
+      const day = String(date.getDate()).padStart(2, "0");
+      return `${date.getFullYear()}-${month}-${day}`;
+    };
+
+    const listedShowIds = () =>
+      instance
+        .getVisibleHomeFeedGroups(instance.filterEventList(), true)
+        .groups.flatMap((group: { shows?: { id?: number }[] }) =>
+          (group.shows || []).map((show) => show.id)
+        );
+
+    given("I am a User loading AllEventScreen", () => {
+      allEventScreen = shallow(<AllEventScreen {...screenProps} />);
+    });
+
+    when("I navigate to the AllEventScreen", () => {
+      instance = allEventScreen.instance() as AllEventScreen;
+    });
+
+    when("This Week is selected and the feed has this week and next week shows", () => {
+      const thisWeekShow = {
+        ...swimmingShowFromApi,
+        date_of_the_show: calendarDate(0, 4),
+      };
+      const nextWeekShow = {
+        ...swimmingShowFromApi,
+        id: 180,
+        date_of_the_show: calendarDate(1, 0),
+      };
+      const feedGroups = [
+        {
+          state_name: "California",
+          shows: [thisWeekShow, nextWeekShow],
+        },
+      ];
+      instance.setState({
+        authToken: "authToken",
+        isLoading: false,
+        selectedSortBy: "this_week",
+        selectedState: "All",
+        authenticatedEventsList: feedGroups,
+        filteredEventList: feedGroups,
+        visibleShowsCount: 10,
+      });
+    });
+
+    then("only this week shows are listed", () => {
+      expect(listedShowIds()).toEqual([179]);
+      expect(instance.getFeedShowCount()).toBe(1);
+    });
+
+    when("Next Week is selected", () => {
+      instance.setState({ selectedSortBy: "next_week" });
+    });
+
+    then("only next week shows are listed", () => {
+      expect(listedShowIds()).toEqual([180]);
+      expect(instance.getFeedShowCount()).toBe(1);
+    });
+  });
+
+  test("Tonight filter hides posts when there are no shows", ({ given, when, then }) => {
+    let allEventScreen: ShallowWrapper;
+    let instance: AllEventScreen;
+    const postFromApi = mockResponse.data[0].UP.find(
+      (item: { type?: string }) => item.type === "post"
+    );
+    const showFromApi = mockResponse.data[0].UP.find(
+      (item: { type?: string }) => item.type === "show"
+    );
+
+    given("I am a User loading AllEventScreen", () => {
+      allEventScreen = shallow(<AllEventScreen {...screenProps} />);
+    });
+
+    when("I navigate to the AllEventScreen", () => {
+      instance = allEventScreen.instance() as AllEventScreen;
+    });
+
+    when("Tonight is selected and the feed only has posts", () => {
+      const postsOnly = [
+        {
+          state_name: "UP",
+          shows: [postFromApi],
+        },
+      ];
+      instance.setState({
+        authToken: "authToken",
+        isLoading: false,
+        selectedSortBy: "tonight",
+        selectedState: "All",
+        authenticatedEventsList: postsOnly,
+        filteredEventList: postsOnly,
+      });
+    });
+
+    then("posts are hidden and no shows is shown", () => {
+      expect(instance.getFeedShowCount()).toBe(0);
+      expect(instance.shouldIncludeFeedPosts()).toBe(false);
+      const list = allEventScreen.findWhere(
+        (node) => node.prop("testID") === "authenticatedEventsList"
+      );
+      expect(list.first().prop("data")).toEqual([]);
+      expect(list.first().prop("ListFooterComponent")()).toBeNull();
+      const empty = shallow(list.first().prop("ListEmptyComponent"));
+      expect(empty.find("Text").children().text()).toContain("No shows");
+    });
+
+    when("Tonight is selected and the feed has a show and a post", () => {
+      const showsAndPosts = [
+        {
+          state_name: "UP",
+          shows: [showFromApi, postFromApi],
+        },
+      ];
+      instance.setState({
+        authenticatedEventsList: showsAndPosts,
+        filteredEventList: showsAndPosts,
+      });
+    });
+
+    then("the post stays in the feed", () => {
+      expect(instance.shouldIncludeFeedPosts()).toBe(true);
+      const names = instance
+        .getVisibleHomeFeedGroups(instance.filterEventList(), true)
+        .groups.flatMap((group: { shows: { name?: string; event_title?: string; type?: string }[] }) =>
+          group.shows.map((item) => item.type)
+        );
+      expect(names).toEqual(expect.arrayContaining(["show", "post"]));
+    });
+  });
+
   test("Logged out user sees signup banner below filters", ({ given, when, then }) => {
     let allEventScreen: ShallowWrapper;
     let instance: AllEventScreen;
@@ -2125,6 +2358,57 @@ defineFeature(feature, (test) => {
       expect(screenProps.navigation.navigate).toHaveBeenCalledWith(
         "HotVenuesAllScreen",
       );
+      const allVenuesProps = {
+        ...screenProps,
+        navigation: {
+          ...screenProps.navigation,
+          getParam: jest.fn(),
+          canGoBack: jest.fn(() => true),
+          goBack: jest.fn(),
+        },
+      };
+      const allVenuesScreen = shallow(
+        <HotVenuesAllScreen {...allVenuesProps} />
+      );
+      const allVenuesInstance = allVenuesScreen.instance() as HotVenuesAllScreen;
+      allVenuesInstance.setState({
+        hotVenues: instance.state.hotVenues,
+        authenticatedEventsList: instance.state.authenticatedEventsList,
+        filteredEventList: instance.state.filteredEventList,
+        selectedState: "All",
+      });
+      expect(
+        allVenuesScreen.findWhere((node) => node.prop("testID") === "allVenuesSearch")
+          .length
+      ).toBeGreaterThan(0);
+      allVenuesScreen
+        .findWhere((node) => node.prop("testID") === "allVenuesSearch")
+        .first()
+        .simulate("changeText", roxyVenue.city);
+      const filteredVenueNames = allVenuesScreen
+        .findWhere((node) => node.prop("testID") === "allVenuesList")
+        .first()
+        .prop("data")
+        .map((venue: { name: string }) => venue.name);
+      expect(filteredVenueNames).toContain(roxyVenue.name);
+      allVenuesScreen
+        .findWhere((node) => node.prop("testID") === "allVenuesSearch")
+        .first()
+        .simulate("changeText", "zzzz-no-such-venue");
+      expect(
+        allVenuesScreen
+          .findWhere((node) => node.prop("testID") === "allVenuesList")
+          .first()
+          .prop("data")
+      ).toEqual([]);
+      allVenuesScreen
+        .findWhere((node) => node.prop("testID") === "allVenuesSearchClear")
+        .first()
+        .simulate("press");
+      expect(allVenuesInstance.state.venueSearchText).toBe("");
+      expect(
+        allVenuesInstance.getVisibleVenues().map((venue: { name: string }) => venue.name)
+      ).toContain(roxyVenue.name);
       await instance.handleArtistToWatchPress(artists[0]);
       expect(screenProps.navigation.push).toHaveBeenCalledWith(
         "UserProfileBasicBlockArtist3",
@@ -2239,6 +2523,41 @@ defineFeature(feature, (test) => {
         allArtistsScreen.findWhere((node) => node.prop("testID") === "allArtistsList")
           .length
       ).toBeGreaterThan(0);
+      expect(
+        allArtistsScreen.findWhere((node) => node.prop("testID") === "allArtistsSearch")
+          .length
+      ).toBeGreaterThan(0);
+      allArtistsScreen
+        .findWhere((node) => node.prop("testID") === "allArtistsSearch")
+        .first()
+        .simulate("changeText", swimmingShowFromApi.event_title);
+      const filteredNames = allArtistsScreen
+        .findWhere((node) => node.prop("testID") === "allArtistsList")
+        .first()
+        .prop("data")
+        .map((artist: { name: string }) => artist.name);
+      expect(filteredNames).toContain(swimmingShowFromApi.event_title);
+      expect(
+        filteredNames.every((name: string) =>
+          name.toLowerCase().includes(swimmingShowFromApi.event_title.toLowerCase())
+        )
+      ).toBe(true);
+      allArtistsScreen
+        .findWhere((node) => node.prop("testID") === "allArtistsSearch")
+        .first()
+        .simulate("changeText", "zzzz-no-such-artist");
+      expect(
+        allArtistsScreen
+          .findWhere((node) => node.prop("testID") === "allArtistsList")
+          .first()
+          .prop("data")
+      ).toEqual([]);
+      allArtistsScreen
+        .findWhere((node) => node.prop("testID") === "allArtistsSearchClear")
+        .first()
+        .simulate("press");
+      expect(allInstance.state.artistSearchText).toBe("");
+      expect(allInstance.getVisibleArtists().length).toBeGreaterThan(12);
       allArtistsScreen
         .findWhere((node) => node.prop("testID") === "allArtistsBackButton")
         .first()

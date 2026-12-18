@@ -55,11 +55,11 @@ export default class Splashscreen extends SplashscreenController {
   }
 
   get styles() {
-    return this.state.isDarkMode ? darkSplashStyles : lightSplashStyles;
+    return darkSplashStyles;
   }
 
   render() {
-    const theme = this.getSplashTheme();
+    const theme = redesignTheme;
     const styles = this.styles;
 
     return (
@@ -67,7 +67,7 @@ export default class Splashscreen extends SplashscreenController {
         <StatusBar
           translucent
           backgroundColor="transparent"
-          barStyle={this.state.isDarkMode ? "light-content" : "dark-content"}
+          barStyle="light-content"
         />
         <View pointerEvents="none" style={styles.glowPink} />
         <View pointerEvents="none" style={styles.glowCyan} />

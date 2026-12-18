@@ -64,9 +64,7 @@
     
     
     <!-- Permissions for specific libraries -->
-    <!-- For react-native-image-picker -->
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <!-- react-native-image-picker uses Android system photo picker on Android 13+; READ_MEDIA_IMAGES/VIDEO removed for Play policy -->
     
     
     <!-- For react-native-radar -->
