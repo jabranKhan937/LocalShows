@@ -28,6 +28,7 @@ import SvgImage, {Defs, LinearGradient, Path, Rect, Stop} from 'react-native-svg
 import RangeSlider from 'rn-range-slider';
 import {DrawerActions} from '@react-navigation/native';
 import FastImage from '../../../components/src/SafeFastImage';
+import {CatalogEntity, describeEntity} from './showCatalog';
 
 type SearchTheme = typeof redesignTheme;
 
@@ -975,10 +976,76 @@ export default class Search extends SearchController {
     );
   };
 
+  /** Bands/venues from show listings for the Bands or Venues filter. */
+  getCatalogEntitiesForFilter = (): CatalogEntity[] => {
+    if (this.state.searchFilter === 'Bands') {
+      return this.getCatalogEntitiesForSearch('band');
+    }
+    if (this.state.searchFilter === 'Venues') {
+      return this.getCatalogEntitiesForSearch('venue');
+    }
+    return [];
+  };
+
+  renderCatalogEntityItem = ({item}: {item: CatalogEntity}) => {
+    const theme = this.getSearchTheme();
+    return (
+      <TouchableOpacity
+        testID="catalogEntityRow"
+        activeOpacity={0.8}
+        style={this.styles.userRow}
+        onPress={() => this.openCatalogEntity(item)}>
+        <View style={this.styles.userRowLeft}>
+          <View style={this.styles.userAvatarWrap}>
+            {item.image ? (
+              <FastImage
+                source={{uri: item.image, priority: FastImage.priority.high}}
+                resizeMode={FastImage.resizeMode.cover}
+                style={this.styles.userAvatar}
+              />
+            ) : (
+              <View style={[this.styles.userAvatar, this.styles.showAvatarFallback]}>
+                <Icon
+                  name={item.kind === 'venue' ? 'map-pin' : 'music'}
+                  size={18}
+                  color={theme.muted}
+                />
+              </View>
+            )}
+          </View>
+          <View style={this.styles.userTextWrap}>
+            <Text numberOfLines={1} style={this.styles.showResultTitle}>
+              {item.name}
+            </Text>
+            <Text numberOfLines={2} style={this.styles.userMeta}>
+              {describeEntity(item)}
+            </Text>
+          </View>
+        </View>
+        <Icon name="chevron-right" size={18} color={theme.muted} />
+      </TouchableOpacity>
+    );
+  };
+
+  /** Rows that may be a user account or a band/venue from show listings. */
+  renderBandOrCatalogItem = ({item}: {item: any}) =>
+    item?.isCatalogEntity
+      ? this.renderCatalogEntityItem({item})
+      : this.renderUserItem({item});
+
+  renderVenueOrCatalogItem = ({item}: {item: any}) =>
+    item?.isCatalogEntity
+      ? this.renderCatalogEntityItem({item})
+      : this.renderVenueResultItem({item});
+
   renderUserSearchView = () => {
     const theme = this.getSearchTheme();
+    const catalogEntities = this.getCatalogEntitiesForFilter();
+    if (catalogEntities.length > 0) {
+      return this.renderUserAndCatalogResults(catalogEntities);
+    }
     if (
-      this.state.LoadingUsers &&
+      (this.state.LoadingUsers || this.state.loadingCatalogShows) &&
       this.getDisplayedUserList().length === 0
     ) {
       return (
@@ -1072,6 +1139,35 @@ export default class Search extends SearchController {
           }
           keyExtractor={(item: any, index: number) =>
             `${item?.id ?? 'user'}-${index}`
+          }
+        />
+      </View>
+    );
+  };
+
+  /** Accounts first, then bands/venues that only appear in show listings. */
+  renderUserAndCatalogResults = (catalogEntities: CatalogEntity[]) => {
+    const data = [...this.getDisplayedUserList(), ...catalogEntities];
+    return (
+      <View style={this.styles.sectionBlock}>
+        <Text style={this.styles.sectionLabel}>
+          {this.getPeopleSectionTitle()}
+        </Text>
+        <FlatList
+          testID="SearchUserList"
+          scrollEnabled={false}
+          removeClippedSubviews={false}
+          initialNumToRender={Math.max(data.length, 1)}
+          maxToRenderPerBatch={Math.max(data.length, 1)}
+          windowSize={Math.max(data.length, 1)}
+          data={data}
+          renderItem={
+            this.state.searchFilter === 'Venues'
+              ? this.renderVenueOrCatalogItem
+              : this.renderBandOrCatalogItem
+          }
+          keyExtractor={(item: any, index: number) =>
+            item?.isCatalogEntity ? item.key : `${item?.id ?? 'user'}-${index}`
           }
         />
       </View>
@@ -1238,21 +1334,55 @@ export default class Search extends SearchController {
       (this.hasSearchQuery() &&
         (this.isPeopleSearchTab() || tab === 'People'))
     ) {
-      return this.renderUserSearchView();
+      return this.withNearbySearchRow(this.renderUserSearchView());
     }
     if (this.hasSearchQuery() && this.isShowsSearchTab()) {
-      return this.renderShowSearchResultsView();
+      return this.withNearbySearchRow(this.renderShowSearchResultsView());
     }
     if (this.hasSearchQuery() && this.isAllSearchTab()) {
-      return this.renderAllSearchResultsView();
+      return this.withNearbySearchRow(this.renderAllSearchResultsView());
     }
     return this.renderShowSearchView();
   };
 
+  /**
+   * Puts a "near you" row above typed results: it opens the same search
+   * narrowed by distance and date, with Shows / Bands / Venues tabs.
+   */
+  withNearbySearchRow = (results: any) => {
+    const query = (this.state.searchText || '').trim();
+    if (!query || this.state.searchFilter === 'People') {
+      return results;
+    }
+    const theme = this.getSearchTheme();
+    return (
+      <View>
+        <TouchableOpacity
+          testID="nearbySearchRow"
+          activeOpacity={0.85}
+          style={this.styles.nearbySearchRow}
+          onPress={this.openNearbySearch}>
+          <Icon name="map-pin" size={16} color={theme.primary} />
+          <Text style={this.styles.nearbySearchText} numberOfLines={1}>
+            Shows near you for "{query}"
+          </Text>
+          <Icon name="chevron-right" size={16} color={theme.muted} />
+        </TouchableOpacity>
+        {results}
+      </View>
+    );
+  };
+
   renderAllSearchResultsView = () => {
     const theme = this.getSearchTheme();
-    const bands = this.getUsersForGroup('bands');
-    const venues = this.getUsersForGroup('venues');
+    const bands = [
+      ...this.getUsersForGroup('bands'),
+      ...this.getCatalogEntitiesForSearch('band'),
+    ];
+    const venues = [
+      ...this.getUsersForGroup('venues'),
+      ...this.getCatalogEntitiesForSearch('venue'),
+    ];
     const profiles = this.getUsersForGroup('profiles');
     const people = this.getUsersForGroup('people');
     const shows = Array.isArray(this.state.catalogShowResults)
@@ -1312,13 +1442,13 @@ export default class Search extends SearchController {
         {this.renderAllResultSectionOrLoader(
           'BANDS & ARTISTS',
           bands,
-          this.renderUserItem,
+          this.renderBandOrCatalogItem,
           usersLoading,
         )}
         {this.renderAllResultSectionOrLoader(
           'VENUES',
           venues,
-          this.renderVenueResultItem,
+          this.renderVenueOrCatalogItem,
           usersLoading,
         )}
         {this.renderAllResultSectionOrLoader(
@@ -1390,9 +1520,11 @@ export default class Search extends SearchController {
           windowSize={Math.max(data.length, 1)}
           data={data}
           keyExtractor={(item: any, index: number) =>
-            `${item?.id ?? item?.attributes?.id ?? title}-${
-              item?.searchResultTitle ?? ''
-            }-${index}`
+            item?.isCatalogEntity
+              ? item.key
+              : `${item?.id ?? item?.attributes?.id ?? title}-${
+                  item?.searchResultTitle ?? ''
+                }-${index}`
           }
           renderItem={renderItem}
         />
@@ -2020,6 +2152,25 @@ const createSearchStyles = (theme: SearchTheme) =>
     },
     sectionBlock: {
       marginTop: 18,
+    },
+    nearbySearchRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 12,
+      paddingHorizontal: 12,
+      marginTop: 4,
+      marginBottom: 8,
+      borderRadius: 12,
+      backgroundColor: theme.card,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: theme.border,
+    },
+    nearbySearchText: {
+      flex: 1,
+      marginHorizontal: 8,
+      fontSize: 14,
+      fontWeight: '600',
+      color: theme.foreground,
     },
     searchFailedView: {
       alignItems: 'center',

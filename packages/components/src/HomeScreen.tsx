@@ -81,6 +81,7 @@ import TermsConditions from '../../blocks/termsconditions/src/TermsConditions';
 import HelpCentre from '../../blocks/helpcentre/src/HelpCentre';
 import Search from '../../blocks/search/src/Search';
 import BrowseGenres from '../../blocks/search/src/BrowseGenres';
+import ShowsBrowser from '../../blocks/search/src/ShowsBrowser';
 import Notifications from '../../blocks/notifications/src/Notifications';
 import ProfileActivity from '../../blocks/notifications/src/ProfileActivity';
 import Contactus from '../../blocks/contactus/src/Contactus';
@@ -469,6 +470,12 @@ ProfileStack.navigationOptions = () => ({
 const SearchStack = createStackNavigator({
   Search: {
     screen: Search,
+    navigationOptions: {
+      header: null,
+    },
+  },
+  ShowsBrowser: {
+    screen: ShowsBrowser,
     navigationOptions: {
       header: null,
     },

@@ -11,7 +11,6 @@ import { CommonActions } from '@react-navigation/native';
 import { URLSearchParams } from 'url';
 import {
   Alert,
-  BackHandler,
   DeviceEventEmitter,
   InteractionManager,
   Linking,
@@ -24,6 +23,12 @@ import {
   setStorageData,
 } from '../../../framework/src/Utilities';
 import Geolocation from 'react-native-geolocation-service';
+import {
+  CatalogEntity,
+  CatalogEntityKind,
+  normalizeName,
+  searchCatalogEntities,
+} from './showCatalog';
 import { check, request, PERMISSIONS, RESULTS } from 'react-native-permissions';
 import _ from 'lodash';
 import {
@@ -188,16 +193,6 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
   userSearchHadError: boolean = false;
   /** Tab + query of the last live search, to skip sending the same search twice. */
   lastLiveSearchKey: string = '';
-  /**
-   * Set while the screen shows a genre's shows (picked on this screen or on
-   * "Show all" genres). Holds the tab/filter to restore when going back.
-   */
-  genreSearchReturnState: {
-    SelectedTab: string;
-    searchFilter: string;
-    selectRange: boolean;
-  } | null = null;
-  hardwareBackSubscription: { remove: () => void } | null = null;
   userSearchCache: any[] = [];
   // Customizable Area End
   constructor(props: Props) {
@@ -294,10 +289,6 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
 
   async componentDidMount() {
     super.componentDidMount();
-    this.hardwareBackSubscription = BackHandler.addEventListener(
-      'hardwareBackPress',
-      this.handleHardwareBack,
-    );
     this.getToken();
     if (this.isPlatformWeb() === false) {
       this.props.navigation.addListener('willFocus', () => {
@@ -1235,10 +1226,6 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
 
   handleSearchText = (searchText: string) => {
     const cleanedText = searchText.replace('  ', ' ');
-    if (cleanedText.trim() === '') {
-      // Search box cleared: no genre results are on screen any more.
-      this.genreSearchReturnState = null;
-    }
     this.setState({ searchText: cleanedText }, () => {
       if (this.debouncedLiveSearch) {
         this.debouncedLiveSearch();
@@ -1271,6 +1258,15 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
       }
       if (this.isPeopleSearchTab()) {
         const query = (this.state.searchText || '').trim();
+        if (
+          query &&
+          (this.state.searchFilter === 'Bands' ||
+            this.state.searchFilter === 'Venues')
+        ) {
+          // Most bands/venues only exist inside show listings, not as
+          // accounts, so the show catalog is searched too.
+          this.searchAllShows();
+        }
         this.setState({
           LoadingUsers: true,
           NoUserFound: false,
@@ -1378,46 +1374,7 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
     }
   };
 
-  /** Android back button: leave genre results first, like the back arrow. */
-  handleHardwareBack = () => {
-    const isFocused =
-      typeof this.props.navigation?.isFocused === 'function'
-        ? this.props.navigation.isFocused()
-        : true;
-    if (isFocused && this.genreSearchReturnState) {
-      this.exitGenreSearch();
-      return true;
-    }
-    return false;
-  };
-
-  /** Clears genre results and shows the main Search page again. */
-  exitGenreSearch = () => {
-    const restore = this.genreSearchReturnState;
-    this.genreSearchReturnState = null;
-    this.lastLiveSearchKey = '';
-    this.setState(
-      {
-        searchText: '',
-        SelectedTab: restore?.SelectedTab ?? 'Shows',
-        searchFilter: restore?.searchFilter ?? 'All',
-        selectRange: restore?.selectRange ?? true,
-        catalogShowResults: [],
-        loadingCatalogShows: false,
-        searchRequestFailed: false,
-      },
-      () => {
-        this.runLiveSearch();
-      },
-    );
-  };
-
   handleBackNavigation = () => {
-    // From a genre's results, go back to the Search page instead of Home.
-    if (this.genreSearchReturnState) {
-      this.exitGenreSearch();
-      return;
-    }
     const message: Message = new Message(
       getName(MessageEnum.NavigationMessage),
     );
@@ -3669,6 +3626,10 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
     this.mergeCatalogShowsCache(shows);
     this.applyGenreArtworkFromShows(shows);
     this.applyCatalogShowResults();
+    if (!this.isShowsSearchTab() && !this.isAllSearchTab()) {
+      // Bands/Venues tabs read bands and venues from the updated catalog.
+      this.setState({ loadingCatalogShows: false });
+    }
   };
 
   getShowTicketPriceLabel = (item: any) => {
@@ -4003,8 +3964,8 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
 
   handleShowAllGenres = () => {
     this.props.navigation.navigate('BrowseGenres', {
+      ...this.getShowsBrowserLocationParams(),
       genres: this.state.genreList,
-      isDarkMode: this.state.isDarkMode,
     });
   };
 
@@ -4029,33 +3990,74 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
     return true;
   };
 
+  /** Params the ShowsBrowser screen needs to filter by place. */
+  getShowsBrowserLocationParams = () => ({
+    latitude: this.state.latitude,
+    longitude: this.state.longitude,
+    state: this.state.selectedState || '',
+    isDarkMode: this.state.isDarkMode,
+  });
+
+  /**
+   * Opens a genre's upcoming shows on their own screen, narrowed to the
+   * user's area and dates, instead of a nationwide text search.
+   */
   handleGenrePress = (genreName: string) => {
     if (!genreName) {
       return;
     }
-    if (!this.genreSearchReturnState) {
-      this.genreSearchReturnState = {
-        SelectedTab: this.state.SelectedTab,
-        searchFilter: this.state.searchFilter,
-        selectRange: this.state.selectRange,
-      };
+    this.props.navigation.navigate('ShowsBrowser', {
+      ...this.getShowsBrowserLocationParams(),
+      mode: 'genre',
+      value: genreName,
+    });
+  };
+
+  /** Opens the typed search with near-me / date filters. */
+  openNearbySearch = () => {
+    const query = (this.state.searchText || '').trim();
+    if (!query) {
+      return;
     }
-    this.setState(
-      {
-        searchText: genreName,
-        SelectedTab: 'Shows',
-        searchFilter: 'Shows',
-        selectRange: true,
-      },
-      () => {
-        this.runLiveSearch();
-      },
+    this.props.navigation.navigate('ShowsBrowser', {
+      ...this.getShowsBrowserLocationParams(),
+      mode: 'query',
+      value: query,
+    });
+  };
+
+  /** Opens every upcoming show of a band or venue found in show listings. */
+  openCatalogEntity = (entity: CatalogEntity) => {
+    this.props.navigation.navigate('ShowsBrowser', {
+      ...this.getShowsBrowserLocationParams(),
+      mode: entity.kind,
+      value: entity.name,
+    });
+  };
+
+  /** Bands or venues found in show listings that match the search text. */
+  getCatalogEntitiesForSearch = (kind: CatalogEntityKind): CatalogEntity[] => {
+    const query = (this.state.searchText || '').trim();
+    if (!query) {
+      return [];
+    }
+    const accountNames = new Set<string>(
+      (Array.isArray(this.state.UserList) ? this.state.UserList : []).map(
+        (item: any) => {
+          const attrs = item?.attributes || {};
+          return normalizeName(this.getName(attrs.first_name, attrs.last_name));
+        },
+      ),
+    );
+    return searchCatalogEntities(
+      this.catalogShowsCache,
+      kind,
+      query,
+      accountNames,
     );
   };
 
   async componentWillUnmount() {
-    this.hardwareBackSubscription?.remove();
-    this.hardwareBackSubscription = null;
     if (this.debouncedLoadNearMePreview?.cancel) {
       this.debouncedLoadNearMePreview.cancel();
     }
