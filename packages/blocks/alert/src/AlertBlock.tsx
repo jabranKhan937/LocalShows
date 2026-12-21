@@ -6,6 +6,9 @@ import MessageEnum, { getName } from '../../../framework/src/Messages/MessageEnu
 import { Platform, Alert } from "react-native";
 
 export default class AlertBlock extends Block {
+  /** Title + body of the alert on screen, so identical alerts don't stack. */
+  visibleAlertKey: string | null = null;
+
   constructor() {
     super();
     runEngine.attachBuildingBlock(this as IBlock, [getName(MessageEnum.AlertMessage)]);
@@ -34,21 +37,32 @@ export default class AlertBlock extends Block {
   showAlert(alertTitle: string, alertMsg: string, btnPositiveText: string, btnNegativeText: string, btnNeutralText: string, btnPositiveMessage: Message, btnNegativeMessage: Message, btnNeutralMessage: Message) {
 
     if (alertMsg || alertTitle || btnPositiveText || btnNegativeText || btnNeutralText) {
+      // Several failed requests (e.g. a search timing out) used to open the
+      // same alert many times in a row, so pressing OK seemed to do nothing.
+      const alertKey = `${alertTitle ?? ''}\n${alertMsg ?? ''}`;
+      if (this.visibleAlertKey === alertKey) {
+        return;
+      }
+      this.visibleAlertKey = alertKey;
+      const closeAlert = () => {
+        this.visibleAlertKey = null;
+      };
+
       const buttons = [];
 
       if (btnNeutralText) {
-        const btnNeutral = { text: btnNeutralText, onPress: () => this.send(btnNeutralMessage) };
+        const btnNeutral = { text: btnNeutralText, onPress: () => { closeAlert(); this.send(btnNeutralMessage); } };
         buttons.push(btnNeutral);
       }
 
 
       if (btnPositiveText) {
-        const btnPositive = { text: btnPositiveText, onPress: () => this.send(btnPositiveMessage) };
+        const btnPositive = { text: btnPositiveText, onPress: () => { closeAlert(); this.send(btnPositiveMessage); } };
         buttons.push(btnPositive);
       }
 
       if (btnNegativeText) {
-        const btnNegative = { text: btnNegativeText, onPress: () => this.send(btnNegativeMessage) };
+        const btnNegative = { text: btnNegativeText, onPress: () => { closeAlert(); this.send(btnNegativeMessage); } };
         buttons.push(btnNegative);
       }
 
@@ -58,7 +72,7 @@ export default class AlertBlock extends Block {
         alertMsg,
         buttons,
 
-        { cancelable: true }
+        { cancelable: true, onDismiss: closeAlert }
       );
 
     }

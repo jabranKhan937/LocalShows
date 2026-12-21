@@ -1202,7 +1202,37 @@ export default class Search extends SearchController {
     );
   };
 
+  renderSearchFailed = () => {
+    const theme = this.getSearchTheme();
+    return (
+      <View testID="searchFailedView" style={this.styles.searchFailedView}>
+        <Text style={this.styles.searchFailedTitle}>
+          Search is taking too long
+        </Text>
+        <Text style={this.styles.searchFailedText}>
+          Please check your internet connection and try again.
+        </Text>
+        <TouchableOpacity
+          testID="searchRetryBtn"
+          style={[this.styles.searchRetryBtn, {backgroundColor: theme.primary}]}
+          onPress={this.retryLiveSearch}
+          activeOpacity={0.85}>
+          <Text style={this.styles.searchRetryText}>Try again</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  };
+
   renderSearchTabs = (tab: string) => {
+    if (
+      this.state.searchRequestFailed &&
+      this.hasSearchQuery() &&
+      this.getDisplayedUserList().length === 0 &&
+      (!Array.isArray(this.state.catalogShowResults) ||
+        this.state.catalogShowResults.length === 0)
+    ) {
+      return this.renderSearchFailed();
+    }
     if (
       this.isProfileSearchFilter() ||
       (this.hasSearchQuery() &&
@@ -1990,6 +2020,34 @@ const createSearchStyles = (theme: SearchTheme) =>
     },
     sectionBlock: {
       marginTop: 18,
+    },
+    searchFailedView: {
+      alignItems: 'center',
+      paddingTop: 80,
+      paddingHorizontal: 24,
+    },
+    searchFailedTitle: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: theme.foreground,
+      marginBottom: 6,
+      textAlign: 'center',
+    },
+    searchFailedText: {
+      fontSize: 14,
+      color: theme.muted,
+      textAlign: 'center',
+      marginBottom: 16,
+    },
+    searchRetryBtn: {
+      paddingHorizontal: 22,
+      paddingVertical: 10,
+      borderRadius: 20,
+    },
+    searchRetryText: {
+      color: '#FFFFFF',
+      fontSize: 14,
+      fontWeight: '700',
     },
     searchSectionLoader: {
       alignItems: 'flex-start',

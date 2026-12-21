@@ -1639,9 +1639,32 @@ export default class UserProfileBasicController extends BlockComponent<
 
     if (apiRequestCallId && successResponse) {
       this.handleSuccessfulAPIResponse(apiRequestCallId, successResponse);
-    } else {
+    } else if (this.isOwnApiCall(apiRequestCallId)) {
       this.handleErrorResponse(errorResponse);
     }
+    // Failed responses for other screens' requests (e.g. a search timing out)
+    // are broadcast to every screen; they must not raise an alert here.
+  };
+
+  /**
+   * True when the response belongs to a request this screen sent. Request ids
+   * are stored in fields ending in "CallId"/"CallID", plus a few older ones.
+   */
+  isOwnApiCall = (apiRequestCallId: string) => {
+    if (!apiRequestCallId) {
+      return false;
+    }
+    const otherRequestIdFields = [
+      'apiCallMessageUpdateProfileRequestId',
+      'apiChangePhoneValidation',
+      'getCountryCodeListID',
+    ];
+    const self = this as unknown as Record<string, unknown>;
+    return Object.keys(self).some(
+      key =>
+        (/call_?id$/i.test(key) || otherRequestIdFields.includes(key)) &&
+        self[key] === apiRequestCallId,
+    );
   };
 
   handleSuccessfulAPIResponse = (

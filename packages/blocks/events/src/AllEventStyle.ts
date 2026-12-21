@@ -1111,7 +1111,7 @@ export const createAllEventStyles = (theme: HomeTheme) => StyleSheet.create({
   },
   guestSignupBannerText: {
     flex: 1,
-    color: '#FFFFFF',
+    color: theme.foreground,
     fontSize: 13,
     fontWeight: '700',
     paddingRight: 8,

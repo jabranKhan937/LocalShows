@@ -132,6 +132,8 @@ interface S {
   loadingNearMeShows: boolean;
   catalogShowResults: any[];
   loadingCatalogShows: boolean;
+  /** A search request failed or timed out; shows an inline retry message. */
+  searchRequestFailed: boolean;
   // Customizable Area End
 }
 
@@ -181,6 +183,10 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
   lastUserSearchToken: any = null;
   activeUserSearchIds: {[key: string]: number} = {};
   userSearchBuffer: any[] = [];
+  /** True when any user-search request of the current search failed. */
+  userSearchHadError: boolean = false;
+  /** Tab + query of the last live search, to skip sending the same search twice. */
+  lastLiveSearchKey: string = '';
   userSearchCache: any[] = [];
   // Customizable Area End
   constructor(props: Props) {
@@ -261,6 +267,7 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
       loadingNearMeShows: false,
       catalogShowResults: [],
       loadingCatalogShows: false,
+      searchRequestFailed: false,
       // Customizable Area End
     };
     // Customizable Area Start
@@ -269,7 +276,7 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
     }, 500);
     this.debouncedLiveSearch = _.debounce(() => {
       this.runLiveSearch();
-    }, 400);
+    }, 600);
     // Customizable Area End
     runEngine.attachBuildingBlock(this as IBlock, this.subScribedMessages);
   }
@@ -521,6 +528,9 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
       apiRequestCallId &&
       this.activeUserSearchIds[apiRequestCallId] === this.userSearchGeneration
     ) {
+      if (!responseJson) {
+        this.userSearchHadError = true;
+      }
       this.collectUserSearchResponse(
         apiRequestCallId,
         responseJson ? responseJson.data : null,
@@ -533,6 +543,11 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
     } else {
       if (apiRequestCallId === this.getSearchShowAPICallId) {
         this.setState({ loadingCityShows: false });
+      }
+      if (apiRequestCallId === this.searchAllShowsAPICallId) {
+        // Without this the shows spinner kept spinning after a timeout.
+        this.setState({ loadingCatalogShows: false, searchRequestFailed: true });
+        return;
       }
       this.parseApiErrorResponse(errorResponse);
     }
@@ -1212,8 +1227,29 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
     });
   };
 
+  /** Runs the current search again (from the inline "Try again" button). */
+  retryLiveSearch = () => {
+    this.lastLiveSearchKey = '';
+    this.setState({ searchRequestFailed: false }, () => this.runLiveSearch());
+  };
+
   runLiveSearch = async () => {
     try {
+      const liveSearchKey = `${this.state.SelectedTab}|${this.state.searchFilter}|${(
+        this.state.searchText || ''
+      ).trim()}`;
+      if (
+        liveSearchKey === this.lastLiveSearchKey &&
+        (this.state.LoadingUsers || this.state.loadingCatalogShows)
+      ) {
+        // Same search is still loading (e.g. debounce + Return key): don't
+        // send another batch of requests.
+        return;
+      }
+      this.lastLiveSearchKey = liveSearchKey;
+      if (this.state.searchRequestFailed) {
+        this.setState({ searchRequestFailed: false });
+      }
       if (this.isPeopleSearchTab()) {
         const query = (this.state.searchText || '').trim();
         this.setState({
@@ -2299,6 +2335,7 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
 
     this.userSearchGeneration += 1;
     this.userSearchRetriedWithoutType = false;
+    this.userSearchHadError = false;
     this.lastUserSearchQuery = trimmed;
     this.lastUserSearchToken = token;
     this.fetchUserSearch(trimmed, token, accountTypes);
@@ -2459,6 +2496,18 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
   handleSearchUserAPIResponse = (data: any) => {
     const users = this.normalizeUserSearchResults(data);
     const visibleUsers = this.filterUsersForSearch(users);
+    if (visibleUsers.length === 0 && this.userSearchHadError) {
+      // Requests failed or timed out: don't start another (slow) round of
+      // requests, show the inline "Try again" message instead.
+      const cachedUsers = this.cachedUsersForQuery();
+      this.setState({
+        LoadingUsers: false,
+        NoUserFound: false,
+        UserList: cachedUsers,
+        searchRequestFailed: cachedUsers.length === 0,
+      });
+      return;
+    }
     if (
       visibleUsers.length === 0 &&
       this.userSearchUsedAccountType &&
