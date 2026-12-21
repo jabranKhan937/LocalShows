@@ -11,6 +11,7 @@ import { CommonActions } from '@react-navigation/native';
 import { URLSearchParams } from 'url';
 import {
   Alert,
+  BackHandler,
   DeviceEventEmitter,
   InteractionManager,
   Linking,
@@ -187,6 +188,16 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
   userSearchHadError: boolean = false;
   /** Tab + query of the last live search, to skip sending the same search twice. */
   lastLiveSearchKey: string = '';
+  /**
+   * Set while the screen shows a genre's shows (picked on this screen or on
+   * "Show all" genres). Holds the tab/filter to restore when going back.
+   */
+  genreSearchReturnState: {
+    SelectedTab: string;
+    searchFilter: string;
+    selectRange: boolean;
+  } | null = null;
+  hardwareBackSubscription: { remove: () => void } | null = null;
   userSearchCache: any[] = [];
   // Customizable Area End
   constructor(props: Props) {
@@ -283,6 +294,10 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
 
   async componentDidMount() {
     super.componentDidMount();
+    this.hardwareBackSubscription = BackHandler.addEventListener(
+      'hardwareBackPress',
+      this.handleHardwareBack,
+    );
     this.getToken();
     if (this.isPlatformWeb() === false) {
       this.props.navigation.addListener('willFocus', () => {
@@ -1220,6 +1235,10 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
 
   handleSearchText = (searchText: string) => {
     const cleanedText = searchText.replace('  ', ' ');
+    if (cleanedText.trim() === '') {
+      // Search box cleared: no genre results are on screen any more.
+      this.genreSearchReturnState = null;
+    }
     this.setState({ searchText: cleanedText }, () => {
       if (this.debouncedLiveSearch) {
         this.debouncedLiveSearch();
@@ -1359,7 +1378,46 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
     }
   };
 
+  /** Android back button: leave genre results first, like the back arrow. */
+  handleHardwareBack = () => {
+    const isFocused =
+      typeof this.props.navigation?.isFocused === 'function'
+        ? this.props.navigation.isFocused()
+        : true;
+    if (isFocused && this.genreSearchReturnState) {
+      this.exitGenreSearch();
+      return true;
+    }
+    return false;
+  };
+
+  /** Clears genre results and shows the main Search page again. */
+  exitGenreSearch = () => {
+    const restore = this.genreSearchReturnState;
+    this.genreSearchReturnState = null;
+    this.lastLiveSearchKey = '';
+    this.setState(
+      {
+        searchText: '',
+        SelectedTab: restore?.SelectedTab ?? 'Shows',
+        searchFilter: restore?.searchFilter ?? 'All',
+        selectRange: restore?.selectRange ?? true,
+        catalogShowResults: [],
+        loadingCatalogShows: false,
+        searchRequestFailed: false,
+      },
+      () => {
+        this.runLiveSearch();
+      },
+    );
+  };
+
   handleBackNavigation = () => {
+    // From a genre's results, go back to the Search page instead of Home.
+    if (this.genreSearchReturnState) {
+      this.exitGenreSearch();
+      return;
+    }
     const message: Message = new Message(
       getName(MessageEnum.NavigationMessage),
     );
@@ -3975,6 +4033,13 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
     if (!genreName) {
       return;
     }
+    if (!this.genreSearchReturnState) {
+      this.genreSearchReturnState = {
+        SelectedTab: this.state.SelectedTab,
+        searchFilter: this.state.searchFilter,
+        selectRange: this.state.selectRange,
+      };
+    }
     this.setState(
       {
         searchText: genreName,
@@ -3989,6 +4054,8 @@ export default class SearchController extends BlockComponent<Props, S, SS> {
   };
 
   async componentWillUnmount() {
+    this.hardwareBackSubscription?.remove();
+    this.hardwareBackSubscription = null;
     if (this.debouncedLoadNearMePreview?.cancel) {
       this.debouncedLoadNearMePreview.cancel();
     }
