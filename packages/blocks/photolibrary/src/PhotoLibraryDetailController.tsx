@@ -18,6 +18,7 @@ export const configJSON = require("./config");
 
 export interface Props {
   navigation: any;
+  route?: any;
   id: string;
   // Customizable Area Start
   // Customizable Area End
@@ -96,9 +97,7 @@ export default class PhotoLibraryDetailController extends BlockComponent<
     if (getName(MessageEnum.NavigationPayLoadMessage) === message.id) {
       const payloadData = message.getData(getName(MessageEnum.PostDetailDataMessage));
       if (payloadData?.eventId) {
-        this.setState({ pictureId: payloadData.eventId ?? "" }, () => {
-          this.getPostAPictureDetails()
-        });
+        this.loadPicture(payloadData.eventId);
       }
     }
     if (getName(MessageEnum.RestAPIResponceMessage) === message.id) {
@@ -110,10 +109,30 @@ export default class PhotoLibraryDetailController extends BlockComponent<
   async componentDidMount() {
     super.componentDidMount();
     // Customizable Area Start
+    // Home opens this screen with the post in the navigation params; other
+    // screens may send it as a payload message instead (see receive).
+    const { navigation, route } = this.props;
+    const params = route?.params || navigation.state?.params;
+    const eventId = params?.eventId ?? navigation.getParam?.("eventId");
+    if (eventId) {
+      this.loadPicture(eventId);
+    }
+    this.setState({ token: (await getStorageData("authToken")) || "" });
     // Customizable Area End
   }
 
   // Customizable Area Start
+  requestedPictureId = "";
+
+  /** The post can arrive both as params and as a payload; load it once. */
+  loadPicture = (pictureId: string | number) => {
+    if (this.requestedPictureId === String(pictureId)) return;
+    this.requestedPictureId = String(pictureId);
+    this.setState({ pictureId: String(pictureId), isLoading: true }, () => {
+      this.getPostAPictureDetails();
+    });
+  }
+
   handleRestApiResponse = (message: Message) => {
     const apiRequestCallId = message.getData(
       getName(MessageEnum.RestAPIResponceDataMessage)
@@ -144,8 +163,10 @@ export default class PhotoLibraryDetailController extends BlockComponent<
     this.setState({isLoading: false})
     if (responseJson != null && !responseJson.errors) {
       this.handleGetPictureDetailAPISuccessResponse(responseJson.data)
-    } else {
+    } else if (responseJson?.errors) {
       this.parseApiErrorResponse(responseJson);
+    } else {
+      this.showAlert("Error", configJSON.errorMessage);
     }
   }
 
@@ -153,7 +174,7 @@ export default class PhotoLibraryDetailController extends BlockComponent<
     this.setState({
       description: responseData.attributes.description,
       pictures: {
-        uri: responseData.attributes.images_and_videos[0].url
+        uri: responseData.attributes.images_and_videos?.[0]?.url
       },
       pictureDetail: responseData.attributes
     })

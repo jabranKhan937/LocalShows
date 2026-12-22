@@ -22,6 +22,7 @@ import AddEventLocation from '../blocks/events/src/AddEventLocation';
 import AllEventDetailScreen from '../blocks/events/src/AllEventDetailScreen';
 import AllEventScreen from '../blocks/events/src/AllEventScreen';
 import ArtistsToWatchAllScreen from '../blocks/events/src/ArtistsToWatchAllScreen';
+import PhotoPostsAllScreen from '../blocks/events/src/PhotoPostsAllScreen';
 import HotVenuesAllScreen from '../blocks/events/src/HotVenuesAllScreen';
 import Events from '../blocks/events/src/Events';
 import Customisableusersubscriptions from '../blocks/customisableusersubscriptions/src/Customisableusersubscriptions';
@@ -181,6 +182,11 @@ function HomeStack() {
         name="ArtistsToWatchAllScreen"
         component={ArtistsToWatchAllScreen}
         options={{title: 'ArtistsToWatchAllScreen'}}
+      />
+      <Stack.Screen
+        name="PhotoPostsAllScreen"
+        component={PhotoPostsAllScreen}
+        options={{title: 'PhotoPostsAllScreen'}}
       />
       <Stack.Screen
         name="HotVenuesAllScreen"

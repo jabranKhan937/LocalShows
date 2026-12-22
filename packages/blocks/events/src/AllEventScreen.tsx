@@ -50,11 +50,21 @@ import AllEventController, {
   baseURL,
   configJSON,
 } from './AllEventController';
+import {
+  PhotoPost,
+  arrangePhotoPosts,
+  getLatestPostPerAccount,
+  readFollowedAccountIds,
+} from './photoPosts';
+
+/** Photo posts already loaded, so See all and returning to Home open filled. */
+let photoPostsCache: PhotoPost[] = [];
 
 export default class AllEventScreen extends AllEventController {
   constructor(props: Props) {
     super(props);
     // Customizable Area Start
+    this.state = { ...this.state, photoPosts: photoPostsCache };
     // Customizable Area End
   }
 
@@ -76,6 +86,7 @@ export default class AllEventScreen extends AllEventController {
       this.showPopup();
 
       this.getAuthToken();
+      this.loadPhotoPosts();
       this.getAllBandsList();
       this.initialiseLocation();
       void this.requestCurrentLocationStateDefault();
@@ -94,6 +105,7 @@ export default class AllEventScreen extends AllEventController {
   }
 
   onHomeFeedScreenFocus = async () => {
+    this.loadPhotoPosts();
     await this.checkForceUpdateRequirement();
     this.refreshUserSelectionStateList();
     await this.maybeShowTncModal();
@@ -470,6 +482,196 @@ export default class AllEventScreen extends AllEventController {
     );
   };
 
+  photoPostsLoadId = 0;
+
+  /**
+   * Loads every photo post and who the user follows. It does not go through
+   * the home feed because that only has the selected area and filters.
+   */
+  loadPhotoPosts = async () => {
+    this.photoPostsLoadId += 1;
+    const loadId = this.photoPostsLoadId;
+    const authToken = await getStorageData('authToken');
+    const userId = String((await getStorageData('user_id')) || '');
+    if (!authToken) {
+      photoPostsCache = [];
+      this.safeSetState({ photoPosts: [], photoPostsLoading: false });
+      return;
+    }
+    const userProfilePic = await getStorageData('user_profile_pic');
+    this.safeSetState({ authToken, userId, userProfilePic });
+
+    const getJson = async (endpoint: string) => {
+      try {
+        const response = await fetch(`${baseURL}${endpoint}`, {
+          headers: {
+            'Content-Type': configJSON.validationApiContentType,
+            token: authToken,
+          },
+        });
+        return await response.json();
+      } catch (_error) {
+        return null;
+      }
+    };
+    const [feed, following] = await Promise.all([
+      getJson(configJSON.userEventsEndPoint),
+      getJson(`${configJSON.createFollowApiEndpoint}?account_id=${userId}`),
+    ]);
+    if (loadId !== this.photoPostsLoadId || !this.isComponentMounted) return;
+
+    const regions = Array.isArray(feed?.data) ? feed.data[0] : null;
+    if (!regions) {
+      this.safeSetState({ photoPostsLoading: false });
+      return;
+    }
+    const followedIds =
+      readFollowedAccountIds(following) ??
+      Object.keys(this.state.lineupFollowingMap).filter(
+        id => this.state.lineupFollowingMap[id],
+      );
+    const photoPosts = arrangePhotoPosts(
+      this.getTransformedData(regions),
+      followedIds,
+      userId,
+    );
+    photoPostsCache = photoPosts;
+    this.setState(prevState => {
+      const lineupFollowingMap: Record<string, boolean> = {};
+      followedIds.forEach(id => {
+        lineupFollowingMap[id] = true;
+      });
+      // A follow that is still being saved is newer than this response.
+      Object.keys(prevState.lineupFollowLoadingMap).forEach(id => {
+        if (prevState.lineupFollowLoadingMap[id]) {
+          lineupFollowingMap[id] = prevState.lineupFollowingMap[id];
+        }
+      });
+      return { photoPosts, photoPostsLoading: false, lineupFollowingMap };
+    });
+  };
+
+  /** Follows right away; asks first before unfollowing. */
+  handlePhotoFollowPress = (post: PhotoPost) => {
+    const accountId = String(post.account_id);
+    if (!this.state.lineupFollowingMap[accountId]) {
+      this.handleLineupFollowPress(accountId);
+      return;
+    }
+    Alert.alert(`Unfollow ${post.band_name || 'this account'}?`, undefined, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Unfollow',
+        style: 'destructive',
+        onPress: () => this.handleLineupFollowPress(accountId),
+      },
+    ]);
+  };
+
+  renderLatestPost = (post: PhotoPost) => {
+    const accountId = String(post.account_id);
+    const isFollowing = Boolean(this.state.lineupFollowingMap[accountId]);
+    const uri =
+      this.resolveHomeFeedImageUrl(post.profile_image) ||
+      this.resolveHomeFeedImageUrl(post.band_profile_image);
+    const name = post.band_name || '';
+    return (
+      <Pressable
+        key={accountId}
+        testID={`latestPost-${post.id}`}
+        style={this.styles.artistWatchItem}
+        onPress={() => this.handleEventLaunch(post, post.state_name)}
+        accessibilityLabel={`Latest post from ${name}`}
+      >
+        <View
+          style={[
+            this.styles.latestPostRing,
+            isFollowing ? this.styles.latestPostRingFollowing : null,
+          ]}
+        >
+          {uri ? (
+            <FastImage
+              style={this.styles.latestPostImage}
+              source={{ uri, priority: FastImage.priority.high }}
+              resizeMode={FastImage.resizeMode.cover}
+            />
+          ) : (
+            <Icon name="image" size={24} color={this.getHomeTheme().primary} />
+          )}
+          <TouchableOpacity
+            testID={`latestPostFollow-${post.id}`}
+            style={[
+              this.styles.latestPostBadge,
+              isFollowing ? this.styles.latestPostBadgeFollowing : null,
+            ]}
+            onPress={() => this.handlePhotoFollowPress(post)}
+            disabled={Boolean(this.state.lineupFollowLoadingMap[accountId])}
+            hitSlop={{ top: 4, bottom: 8, left: 4, right: 8 }}
+            accessibilityLabel={`${isFollowing ? 'Unfollow' : 'Follow'} ${name}`}
+          >
+            <Icon name={isFollowing ? 'x' : 'plus'} size={13} color="#FFFFFF" />
+          </TouchableOpacity>
+        </View>
+        <Text style={this.styles.artistWatchName} numberOfLines={1}>
+          {name}
+        </Text>
+      </Pressable>
+    );
+  };
+
+  /** Newest photo of each account the user follows, then recommendations. */
+  renderLatestPostsSection = () => {
+    const posts = getLatestPostPerAccount(this.state.photoPosts).slice(0, 20);
+    if (this.state.photoPosts.length === 0 && !this.state.photoPostsLoading) {
+      return <View style={this.styles.latestPostsEmpty} />;
+    }
+    return (
+      <View testID="latestPostsSection" style={this.styles.latestPostsSection}>
+        <View style={this.styles.discoverySectionHeader}>
+          <Text
+            style={this.styles.latestPostsTitle}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {posts.some(post => post.section === 'following')
+              ? 'LATEST POSTS FROM YOUR FOLLOWING'
+              : 'LATEST POSTS FOR YOU'}
+          </Text>
+          <TouchableOpacity
+            testID="seeAllPhotoPosts"
+            style={this.styles.discoverySectionLink}
+            onPress={this.handleSeeAllPhotoPosts}
+            activeOpacity={0.7}
+          >
+            <Text style={this.styles.discoverySectionLinkText}>See all</Text>
+            <Icon
+              name="chevron-right"
+              size={14}
+              color={this.getHomeTheme().primary}
+            />
+          </TouchableOpacity>
+        </View>
+        {this.state.photoPosts.length === 0 ? (
+          <ActivityIndicator
+            testID="latestPostsLoading"
+            style={this.styles.latestPostsLoading}
+            color={this.getHomeTheme().primary}
+          />
+        ) : (
+          <ScrollView
+            horizontal
+            nestedScrollEnabled
+            directionalLockEnabled
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={this.styles.discoveryRowContent}
+          >
+            {posts.map(this.renderLatestPost)}
+          </ScrollView>
+        )}
+      </View>
+    );
+  };
+
   renderHotVenuesSection = (venues = this.getHotVenues()) => {
     if (!venues.length) {
       return null;
@@ -772,25 +974,14 @@ export default class AllEventScreen extends AllEventController {
     });
   };
 
-  shouldIncludeFeedPosts = () => {
-    if (!this.state.authToken) {
-      return false;
-    }
-    if (this.isTonightFilter() && !this.feedHasShows()) {
-      return false;
-    }
-    return true;
-  };
-
   renderItems = (item: any, index: number) => {
     const rowKey = String(item?.state_name ?? `row-${index}`);
     const shows = Array.isArray(item.shows) ? item.shows : [];
-    const includePosts = this.shouldIncludeFeedPosts();
     const normalizedShows = shows.filter(
       (show: any) =>
         show &&
         typeof show === 'object' &&
-        (show.type === 'show' || (includePosts && show.type === 'post')),
+        show.type === 'show',
     );
     return (
       <View key={`auth-state-${rowKey}-${index}`}>
@@ -1678,7 +1869,6 @@ export default class AllEventScreen extends AllEventController {
   };
 
   getFeedShowCount = (): number => {
-    const includePosts = this.shouldIncludeFeedPosts();
     const eventList = this.filterEventList();
     if (!Array.isArray(eventList)) {
       return 0;
@@ -1693,11 +1883,7 @@ export default class AllEventScreen extends AllEventController {
         if (!card || typeof card !== 'object') {
           continue;
         }
-        if (includePosts) {
-          if (card.type === 'show' || card.type === 'post') {
-            count += 1;
-          }
-        } else if (card.type === 'show') {
+        if (card.type === 'show') {
           count += 1;
         }
       }
@@ -2329,6 +2515,10 @@ export default class AllEventScreen extends AllEventController {
       return;
     }
     this.props.navigation.navigate('ArtistsToWatchAllScreen');
+  };
+
+  handleSeeAllPhotoPosts = () => {
+    this.props.navigation.navigate('PhotoPostsAllScreen');
   };
 
   handleSeeAllVenues = () => {
@@ -3201,6 +3391,32 @@ export default class AllEventScreen extends AllEventController {
                   keyboardShouldPersistTaps="always"
                   showsVerticalScrollIndicator={false}
                 >
+                  {this.state.authToken ? (
+                    <TouchableOpacity
+                      testID="nearMeOption"
+                      style={this.styles.pickerSheetOption}
+                      onPress={() => {
+                        this.setState({ stateClicked: false });
+                        void this.handleNearMePress();
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      <Icon
+                        name="navigation"
+                        size={14}
+                        color={this.getHomeTheme().primary}
+                        style={{ marginRight: 8 }}
+                      />
+                      <Text
+                        style={[
+                          this.styles.pickerSheetOptionText,
+                          this.styles.pickerSheetOptionTextSelected,
+                        ]}
+                      >
+                        Near Me
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
                   {list.map((name: string, i: number) => {
                     const selected = name === pickerSelected;
                     const label = name === 'All' ? 'All areas' : name;
@@ -3335,7 +3551,9 @@ export default class AllEventScreen extends AllEventController {
         </View>
 
         <View style={this.styles.feedToolbarSurface}>
-          {this.renderSearch()}
+          {this.state.authToken
+            ? this.renderLatestPostsSection()
+            : this.renderSearch()}
           {!!this.state.authToken && this.renderFeaturedCard()}
           {this.renderCategories()}
           {this.renderGuestSignupBanner()}
@@ -3357,11 +3575,10 @@ export default class AllEventScreen extends AllEventController {
             (card: { type?: string }) => card && card.type === 'show',
           );
         });
-    const includePosts = this.shouldIncludeFeedPosts();
     const hideTonightFeed =
       this.isTonightFilter() && !this.feedHasShows(eventList);
     const { groups: visibleEventList, hasMoreShows } = isLoggedIn
-      ? this.getVisibleHomeFeedGroups(guestEventList, includePosts)
+      ? this.getVisibleHomeFeedGroups(guestEventList)
       : { groups: guestEventList, hasMoreShows: false };
     const hasEvents = visibleEventList.length > 0;
     const eventListWithShows = visibleEventList;

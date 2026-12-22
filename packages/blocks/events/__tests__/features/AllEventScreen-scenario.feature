@@ -104,7 +104,7 @@ Feature: AllEventScreen
         When Tonight is selected and the feed only has posts
         Then posts are hidden and no shows is shown
         When Tonight is selected and the feed has a show and a post
-        Then the post stays in the feed
+        Then only the show is in the feed
 
     Scenario: Logged out user sees signup banner below filters
         Given I am a User loading AllEventScreen

@@ -2006,7 +2006,7 @@ defineFeature(feature, (test) => {
 
     const listedShowIds = () =>
       instance
-        .getVisibleHomeFeedGroups(instance.filterEventList(), true)
+        .getVisibleHomeFeedGroups(instance.filterEventList())
         .groups.flatMap((group: { shows?: { id?: number }[] }) =>
           (group.shows || []).map((show) => show.id)
         );
@@ -2098,7 +2098,6 @@ defineFeature(feature, (test) => {
 
     then("posts are hidden and no shows is shown", () => {
       expect(instance.getFeedShowCount()).toBe(0);
-      expect(instance.shouldIncludeFeedPosts()).toBe(false);
       const list = allEventScreen.findWhere(
         (node) => node.prop("testID") === "authenticatedEventsList"
       );
@@ -2121,14 +2120,13 @@ defineFeature(feature, (test) => {
       });
     });
 
-    then("the post stays in the feed", () => {
-      expect(instance.shouldIncludeFeedPosts()).toBe(true);
+    then("only the show is in the feed", () => {
       const names = instance
-        .getVisibleHomeFeedGroups(instance.filterEventList(), true)
+        .getVisibleHomeFeedGroups(instance.filterEventList())
         .groups.flatMap((group: { shows: { name?: string; event_title?: string; type?: string }[] }) =>
           group.shows.map((item) => item.type)
         );
-      expect(names).toEqual(expect.arrayContaining(["show", "post"]));
+      expect(names).toEqual(["show"]);
     });
   });
 
@@ -2178,7 +2176,7 @@ defineFeature(feature, (test) => {
       }));
 
     const getVisibleShowCount = () =>
-      instance.getVisibleHomeFeedGroups(instance.filterEventList(), true)
+      instance.getVisibleHomeFeedGroups(instance.filterEventList())
         .groups.reduce(
           (total: number, group: { shows?: any[] }) =>
             total + (Array.isArray(group.shows) ? group.shows.length : 0),
@@ -2216,8 +2214,7 @@ defineFeature(feature, (test) => {
       expect(instance.state.visibleShowsCount).toBe(10);
       expect(getVisibleShowCount()).toBe(10);
       const visible = instance.getVisibleHomeFeedGroups(
-        instance.filterEventList(),
-        true
+        instance.filterEventList()
       );
       expect(visible.hasMoreShows).toBe(true);
       expect(visible.totalShowCount).toBe(25);
@@ -2248,8 +2245,7 @@ defineFeature(feature, (test) => {
       expect(instance.state.visibleShowsCount).toBe(30);
       expect(getVisibleShowCount()).toBe(25);
       const visible = instance.getVisibleHomeFeedGroups(
-        instance.filterEventList(),
-        true
+        instance.filterEventList()
       );
       expect(visible.hasMoreShows).toBe(false);
       expect(instance.renderShowMoreFooter(visible.hasMoreShows)).toBeNull();

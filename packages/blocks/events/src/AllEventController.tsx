@@ -197,6 +197,8 @@ import moment from 'moment-timezone';
 import { createRef } from 'react';
 // Customizable Area End
 
+import type { PhotoPost } from './photoPosts';
+
 export const configJSON = require('./config');
 
 export interface Props {
@@ -283,6 +285,9 @@ interface S {
   lineupFollowingMap: Record<string, boolean>;
   lineupFollowsMeMap: Record<string, boolean>;
   lineupFollowLoadingMap: Record<string, boolean>;
+  /** "Share a photo" posts for the latest posts row and its See all page. */
+  photoPosts: PhotoPost[];
+  photoPostsLoading: boolean;
   // Customizable Area End
 }
 
@@ -425,6 +430,8 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
       lineupFollowingMap: {},
       lineupFollowsMeMap: {},
       lineupFollowLoadingMap: {},
+      photoPosts: [],
+      photoPostsLoading: true,
       // Customizable Area End
     };
 
@@ -2437,17 +2444,8 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
     }));
   };
 
-  isHomeFeedShowItem = (item: any, includePosts: boolean) => {
-    if (!item || typeof item !== 'object') {
-      return false;
-    }
-    if (item.type === 'show') {
-      return true;
-    }
-    return includePosts && item.type === 'post';
-  };
-
-  flattenHomeFeedShows = (eventList: any[], includePosts: boolean) => {
+  /** Photo posts have their own row on Home, so the feed lists shows only. */
+  flattenHomeFeedShows = (eventList: any[]) => {
     const flattened: { show: any; group: any }[] = [];
     if (!Array.isArray(eventList)) {
       return flattened;
@@ -2455,7 +2453,7 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
     eventList.forEach(group => {
       const shows = Array.isArray(group?.shows) ? group.shows : [];
       shows.forEach((show: any) => {
-        if (this.isHomeFeedShowItem(show, includePosts)) {
+        if (show?.type === 'show') {
           flattened.push({ show, group });
         }
       });
@@ -2463,8 +2461,8 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
     return flattened;
   };
 
-  getVisibleHomeFeedGroups = (eventList: any[], includePosts: boolean) => {
-    const flattened = this.flattenHomeFeedShows(eventList, includePosts);
+  getVisibleHomeFeedGroups = (eventList: any[]) => {
+    const flattened = this.flattenHomeFeedShows(eventList);
     const visibleShowsCount =
       this.state.visibleShowsCount > 0
         ? this.state.visibleShowsCount

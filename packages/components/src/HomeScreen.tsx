@@ -71,6 +71,7 @@ import UserProfileBasicBlock from '../../blocks/user-profile-basic/src/UserProfi
 import Scale from './Scale';
 import AllEventScreen from '../../blocks/events/src/AllEventScreen';
 import ArtistsToWatchAllScreen from '../../blocks/events/src/ArtistsToWatchAllScreen';
+import PhotoPostsAllScreen from '../../blocks/events/src/PhotoPostsAllScreen';
 import HotVenuesAllScreen from '../../blocks/events/src/HotVenuesAllScreen';
 import ForgotPassword from '../../blocks/forgot-password/src/ForgotPassword';
 import ForgotPasswordOTP from '../../blocks/forgot-password/src/ForgotPasswordOTP';
@@ -2135,6 +2136,12 @@ class HomeScreen extends BlockComponent<Props, State, SS> {
           },
           ArtistsToWatchAllScreen: {
             screen: ArtistsToWatchAllScreen,
+            navigationOptions: {
+              header: null,
+            },
+          },
+          PhotoPostsAllScreen: {
+            screen: PhotoPostsAllScreen,
             navigationOptions: {
               header: null,
             },
