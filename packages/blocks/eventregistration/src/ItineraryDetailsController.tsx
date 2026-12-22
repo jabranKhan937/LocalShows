@@ -16,6 +16,20 @@ import {
   PROFILE_THEME_STORAGE_KEY,
   redesignTheme,
 } from '../../utilities/src/Colors';
+import {flattenCatalog, getLineupNames, getShowGenres, getShowImage} from '../../search/src/showCatalog';
+import {
+  ALL_CATEGORIES,
+  buildTripPayload,
+  extractTastes,
+  filterTripShows,
+  formatTripDate,
+  getShowCategories,
+  hasTastes,
+  matchesTastes,
+  mergeTripShows,
+  showInCategory,
+  Tastes,
+} from './travelShows';
 interface Types {
   id: string;
   type: string;
@@ -38,6 +52,13 @@ export interface EventData {
   description: string;
   post: Post;
   added_in_calendar: boolean;
+  /** The show as the API sent it, used to filter by category and taste. */
+  show?: any;
+  categories?: string[];
+  genre?: string;
+  city?: string;
+  state?: string;
+  account_id?: number | string | null;
 }
 type Comments = {
   title: string;
@@ -55,6 +76,9 @@ type SearchParams = {
   endDate: string;
   selectedCountryCode: string;
   selectedType?: Types;
+  matchPreference?: boolean;
+  /** Set when the trip was opened from My Saved Trips. */
+  itineraryId?: string | number;
 };
 
 export interface ResponseEventData {
@@ -161,6 +185,14 @@ interface S {
   commentWithReply: any;
   commentsList: CommentProps[];
   isDarkMode: boolean;
+  loadFailed: boolean;
+  categoryFilter: string;
+  matchTastes: boolean;
+  /** null until loaded. */
+  tastes: Tastes | null;
+  tastesFailed: boolean;
+  isSaving: boolean;
+  isSaved: boolean;
   // Customizable Area End
 }
 
@@ -177,7 +209,13 @@ export default class ItineraryDetailsController extends BlockComponent<
 > {
   // Customizable Area Start
   getShowsApiCallId: string = '';
-  getTravelsParamsApiCallId: string = '';
+  getCatalogApiCallId: string = '';
+  getTastesApiCallId: string = '';
+  saveTripApiCallId: string = '';
+  /** Shows from each source: null while loading, false if it failed. */
+  catalogShows: any[] | null | false = null;
+  searchedShows: any[] | null | false = null;
+  calendarEventId: string = '';
   getCategoriesApiCallId: string = '';
   postToogleLikeEventApiCallId: string = '';
   defaultEmojisForSelectionBar: string[] = [
@@ -204,7 +242,6 @@ export default class ItineraryDetailsController extends BlockComponent<
 
     this.subScribedMessages = [
       // Customizable Area Start
-      getName(MessageEnum.NavigationPayLoadMessage),
       getName(MessageEnum.RestAPIResponceMessage),
       // Customizable Area End
     ];
@@ -237,6 +274,13 @@ export default class ItineraryDetailsController extends BlockComponent<
       replyId: '',
       commentWithReply: undefined,
       isDarkMode: true,
+      loadFailed: false,
+      categoryFilter: ALL_CATEGORIES,
+      matchTastes: false,
+      tastes: null,
+      tastesFailed: false,
+      isSaving: false,
+      isSaved: false,
 
       // Customizable Area End
     };
@@ -249,9 +293,6 @@ export default class ItineraryDetailsController extends BlockComponent<
   async receive(from: string, message: Message) {
     runEngine.debugLog('Message Recived', message);
     // Customizable Area Start
-    if (getName(MessageEnum.NavigationPayLoadMessage) === message.id) {
-      this.handlePayload(message);
-    }
     this.handleRestAPIResponseMessage(message);
     const apiRequestCallId = message.getData(
       getName(MessageEnum.RestAPIResponceDataMessage),
@@ -265,9 +306,11 @@ export default class ItineraryDetailsController extends BlockComponent<
   // Customizable Area Start
   async componentDidMount(): Promise<void> {
     this.loadTravelResultsTheme();
-    await this.handleGetUserInformation().then(() => {
-      this.handleGetCategories();
-    });
+    this.handleGetCategories();
+    // Before the user info: the trip is what the user is waiting for.
+    this.loadTripFromParams();
+    await this.handleGetUserInformation();
+    this.loadTastes();
   }
 
   profileThemeListener: any = null;
@@ -309,36 +352,281 @@ export default class ItineraryDetailsController extends BlockComponent<
       },
     });
   };
-  handlePayload = (message: Message) => {
-    const params = message.getData(getName(MessageEnum.HelpCentreMessageData));
-    if (params) {
-      const {
-        selectedCity,
-        selectedState,
-        startDate,
-        endDate,
-        selectedCountryCode,
-        selectedType,
-        itineraryId,
-      } = params;
-      const selectedParams = {
-        selectedCity,
-        selectedState,
-        startDate,
-        endDate,
-        selectedCountryCode,
-        selectedType,
-      };
-      this.setState({
+  /**
+   * The trip comes in the route params. The payload message is not used: it is
+   * also raised for other screens (Share, show details) and would replace it.
+   */
+  loadTripFromParams = () => {
+    const params =
+      (this.props as any).route?.params ||
+      this.props.navigation?.state?.params ||
+      {};
+    const selectedParams: SearchParams = {
+      selectedCity: params.selectedCity || '',
+      selectedState: params.selectedState || '',
+      startDate: params.startDate || '',
+      endDate: params.endDate || '',
+      selectedCountryCode: params.selectedCountryCode || 'US',
+      selectedType: params.selectedType,
+      matchPreference: Boolean(params.matchPreference),
+      itineraryId: params.itineraryId,
+    };
+    this.setState(
+      {
         selectedParams,
-      });
-      if (itineraryId) {
-        return this.handleGetTravelsSearchParams(itineraryId);
-      }
+        categoryFilter:
+          params.selectedType?.attributes?.name || ALL_CATEGORIES,
+        matchTastes: Boolean(params.matchPreference),
+        isSaved: Boolean(params.itineraryId),
+      },
+      this.loadTripShows,
+    );
+  };
 
-      this.handleGetTravelsList(selectedParams);
+  /** Loads the show catalog and the travel search; either one is enough. */
+  loadTripShows = () => {
+    this.catalogShows = null;
+    this.searchedShows = null;
+    this.setState({isLoading: true, loadFailed: false});
+    this.getCatalogApiCallId = this.sendGetRequest(configJSON.getAllShowsEndPoint);
+    this.handleGetTravelsList();
+  };
+
+  sendGetRequest = (endpoint: string, token?: string) => {
+    const request = new Message(getName(MessageEnum.RestAPIRequestMessage));
+    request.addData(
+      getName(MessageEnum.RestAPIResponceEndPointMessage),
+      endpoint,
+    );
+    request.addData(
+      getName(MessageEnum.RestAPIRequestHeaderMessage),
+      JSON.stringify({
+        'Content-Type': configJSON.validationApiContentType,
+        ...(token ? {token} : {}),
+      }),
+    );
+    request.addData(
+      getName(MessageEnum.RestAPIRequestMethodMessage),
+      configJSON.validationApiMethodType,
+    );
+    runEngine.sendMessage(request.id, request);
+    return request.messageId;
+  };
+
+  loadTastes = async () => {
+    // From storage: userInfo may not be in the state yet.
+    const id = await getStorageData('user_id');
+    const token = await getStorageData('authToken');
+    if (!id || !token) {
+      this.setState({tastesFailed: true});
+      return;
+    }
+    this.getTastesApiCallId = this.sendGetRequest(
+      `${configJSON.getUserProfileEndPoint}?id=${id}`,
+      token,
+    );
+  };
+
+  handleTripShowsResponse = (source: 'catalog' | 'search', response: any) => {
+    const shows =
+      response && !response.errors ? flattenCatalog(response) : false;
+    if (source === 'catalog') {
+      this.catalogShows = shows;
+    } else if (shows || !this.searchedShows) {
+      this.searchedShows = shows;
+    }
+    if (source === 'search' && !shows && Array.isArray(this.catalogShows)) {
+      // Nothing new: keep the list on screen, with its likes, as it is.
+      return;
+    }
+    const catalog = this.catalogShows;
+    const searched = this.searchedShows;
+    if (!Array.isArray(catalog) && !Array.isArray(searched)) {
+      if (catalog === false && searched === false) {
+        this.setState({isLoading: false, loadFailed: true});
+      }
+      return;
+    }
+    // The travel search alone may miss shows, so wait for the catalog.
+    if (catalog === null) {
+      return;
+    }
+    this.showTripShows();
+  };
+
+  showTripShows = () => {
+    const {selectedCity, selectedState, startDate, endDate} =
+      this.state.selectedParams;
+    const shows = filterTripShows(
+      mergeTripShows(this.catalogShows || [], this.searchedShows || []),
+      {city: selectedCity, state: selectedState, startDate, endDate},
+    );
+    this.setState({
+      eventsData: shows.map(this.toEventData),
+      isLoading: false,
+      loadFailed: false,
+    });
+  };
+
+  toEventData = (show: any): EventData => {
+    const lineup = getLineupNames(show);
+    const title = show.event_title || 'Show';
+    return {
+      id: String(show.id),
+      type: 'show',
+      // The API sends the calendar day as UTC midnight.
+      date: moment.utc(show.date_of_the_show).format('dddd [,] DD MMM[,] YYYY'),
+      avatar: String(show.band_profile_image || '').trim(),
+      name:
+        lineup.length > 0
+          ? lineup.slice(0, 3).join(', ') +
+            (lineup.length > 3 ? ` +${lineup.length - 3}` : '')
+          : title,
+      location: show.location || '',
+      image: getShowImage(show),
+      title,
+      description: show.description || '',
+      added_in_calendar: Boolean(show.added_in_calendar),
+      post: {
+        likes: show.likes_count || 0,
+        likeByMe: Boolean(show.like_by_me),
+      },
+      show,
+      categories: getShowCategories(show),
+      genre: getShowGenres(show).join(', '),
+      city: show.city || '',
+      state: show.state || '',
+      account_id: show.account_id,
+    };
+  };
+
+  /** Trip shows after the "My tastes" switch, in every category. */
+  getTasteFilteredEvents = () => {
+    const {eventsData, matchTastes, tastes} = this.state;
+    if (!matchTastes || !tastes || !hasTastes(tastes)) {
+      return eventsData;
+    }
+    return eventsData.filter(event => matchesTastes(event.show, tastes));
+  };
+
+  getVisibleEvents = () =>
+    this.getTasteFilteredEvents().filter(event =>
+      showInCategory(event.show, this.state.categoryFilter),
+    );
+
+  /** All, Music, Art…, each with its number of shows in this trip. */
+  getCategoryOptions = () => {
+    const events = this.getTasteFilteredEvents();
+    const names = (this.state.categories || []).map(
+      category => category.attributes.name,
+    );
+    const {categoryFilter} = this.state;
+    if (categoryFilter !== ALL_CATEGORIES && !names.includes(categoryFilter)) {
+      names.push(categoryFilter);
+    }
+    return [ALL_CATEGORIES, ...names].map(name => ({
+      name,
+      count: events.filter(event => showInCategory(event.show, name)).length,
+    }));
+  };
+
+  /** Why "My tastes" is on but has no effect, or ''. */
+  getTastesNotice = () => {
+    const {matchTastes, tastes, tastesFailed} = this.state;
+    if (!matchTastes) {
+      return '';
+    }
+    if (tastesFailed) {
+      return "We couldn't load your saved tastes, so all shows are listed.";
+    }
+    if (tastes && !hasTastes(tastes)) {
+      return 'You have no saved tastes yet, so all shows are listed. Add them from your profile.';
+    }
+    return '';
+  };
+
+  handleSearchWholeState = () => {
+    this.setState(
+      prev => ({
+        selectedParams: {...prev.selectedParams, selectedCity: ''},
+        isSaved: false,
+      }),
+      this.showTripShows,
+    );
+  };
+
+  handleSaveTrip = async () => {
+    const {selectedParams, categoryFilter, categories, matchTastes} =
+      this.state;
+    if (this.state.isSaving || this.state.isSaved) {
+      return;
+    }
+    const {selectedCity, selectedState, startDate, endDate} = selectedParams;
+    if (!formatTripDate(startDate) || !formatTripDate(endDate) || !selectedCity) {
+      this.showAlert(
+        'Almost there',
+        'To save a trip, tap "edit search" and choose a city, a depart date and a return date.',
+      );
+      return;
+    }
+    const token = await getStorageData('authToken');
+    if (!token) {
+      this.showAlert('Log in needed', 'Please log in to save trips.');
+      return;
+    }
+    const body = buildTripPayload({
+      city: selectedCity,
+      state: selectedState,
+      startDate,
+      endDate,
+      countryCode: selectedParams.selectedCountryCode,
+      categoryId: categories.find(
+        category => category.attributes.name === categoryFilter,
+      )?.id,
+      matchPreference: matchTastes,
+    });
+    const request = new Message(getName(MessageEnum.RestAPIRequestMessage));
+    this.saveTripApiCallId = request.messageId;
+    request.addData(
+      getName(MessageEnum.RestAPIResponceEndPointMessage),
+      configJSON.postNewItinerary,
+    );
+    request.addData(
+      getName(MessageEnum.RestAPIRequestHeaderMessage),
+      JSON.stringify({
+        'Content-Type': configJSON.validationApiContentType,
+        token,
+      }),
+    );
+    request.addData(
+      getName(MessageEnum.RestAPIRequestMethodMessage),
+      configJSON.postApiMethodType,
+    );
+    request.addData(
+      getName(MessageEnum.RestAPIRequestBodyMessage),
+      JSON.stringify(body),
+    );
+    this.setState({isSaving: true});
+    runEngine.sendMessage(request.id, request);
+  };
+
+  handleSaveTripResponse = (response: any) => {
+    if (response && !response.errors) {
+      this.setState({isSaving: false, isSaved: true});
+      this.showAlert(
+        'Trip saved',
+        'You can find it on the Travel page under My Saved Trips.',
+      );
+      return;
+    }
+    this.setState({isSaving: false});
+    if (response?.errors) {
+      this.parseApiErrorResponse(response);
+    } else {
+      this.showAlert('Trip not saved', 'Please check your connection and try again.');
     }
   };
+
   handleRestAPIResponseMessage = (message: Message) => {
     const errorResponse = message.getData(
       getName(MessageEnum.RestAPIResponceErrorMessage),
@@ -350,15 +638,28 @@ export default class ItineraryDetailsController extends BlockComponent<
     const apiRequestCallId = message.getData(
       getName(MessageEnum.RestAPIResponceDataMessage),
     );
-    if (apiRequestCallId && successResponse) {
+    if (!apiRequestCallId) {
+      return;
+    }
+    // These also need to know about failures, to stop their loading state.
+    switch (apiRequestCallId) {
+      case this.getCatalogApiCallId:
+        return this.handleTripShowsResponse('catalog', successResponse);
+      case this.getShowsApiCallId:
+        return this.handleTripShowsResponse('search', successResponse);
+      case this.saveTripApiCallId:
+        return this.handleSaveTripResponse(successResponse);
+      case this.getTastesApiCallId:
+        if (successResponse && !successResponse.errors) {
+          this.setState({tastes: extractTastes(successResponse)});
+        } else {
+          this.setState({tastesFailed: true});
+        }
+        return;
+    }
+    if (successResponse) {
       this.handleSuccessfulAPIResponse(apiRequestCallId, successResponse);
     } else {
-      if (apiRequestCallId === this.getShowsApiCallId && errorResponse) {
-        console.log('[Eventregistration Search API] Error response', {
-          apiRequestCallId,
-          errorResponse,
-        });
-      }
       this.handleErrorResponse(errorResponse);
     }
   };
@@ -366,16 +667,8 @@ export default class ItineraryDetailsController extends BlockComponent<
     apiRequestCallID: string,
     responseJson: any,
   ) => {
-    if (apiRequestCallID === this.getShowsApiCallId) {
-      console.log('[Eventregistration Search API] Success response', {
-        apiRequestCallID,
-        responseJson,
-      });
-      this.handleGetShowsResponse(responseJson);
-    } else if (apiRequestCallID === this.getCategoriesApiCallId) {
+    if (apiRequestCallID === this.getCategoriesApiCallId) {
       this.handleGetCategoriesResponse(responseJson);
-    } else if (apiRequestCallID === this.getTravelsParamsApiCallId) {
-      this.handleGetTravelsSearchParamsResponse(responseJson);
     } else if (apiRequestCallID === this.postToogleLikeEventApiCallId) {
       this.handlePostToogleLikeResponse(responseJson);
     } else if (apiRequestCallID === this.createEditLikeCommentAPICallID) {
@@ -388,30 +681,8 @@ export default class ItineraryDetailsController extends BlockComponent<
     this.parseApiErrorResponse(errorResponse);
   };
   handleGetCategoriesResponse = (responseJson: any) => {
-    const {data} = responseJson;
-
-    this.setState({categories: data});
-  };
-  handleGetTravelsSearchParamsResponse = (responseJson: any) => {
-    const {start_date, end_date, city, country, category_id} =
-      responseJson.travel.data.attributes;
-    const {selectedState} = this.state.selectedParams;
-    if (!responseJson.errors) {
-      const categoryData = this.handleGetCategoryData(category_id);
-      const travelsParams = {
-        selectedState,
-        startDate: moment(start_date).format('MMM DD YYYY'),
-        endDate: moment(end_date).format('MMM DD YYYY'),
-        selectedCity: city,
-        selectedCountryCode: country,
-        selectedType: categoryData,
-      };
-      this.setState({
-        selectedParams: {
-          ...travelsParams,
-        },
-      });
-      this.handleGetTravelsList(travelsParams);
+    if (Array.isArray(responseJson?.data)) {
+      this.setState({categories: responseJson.data});
     }
   };
   handleGetCommentsApiResponse = (responseJson: any) => {
@@ -433,36 +704,6 @@ export default class ItineraryDetailsController extends BlockComponent<
         }
       });
       this.setState({commentsList: responseJson.data});
-    }
-  };
-  handleGetShowsResponse = (responseJson: any) => {
-    if (!responseJson.errors) {
-      const eventsData: EventData[] = responseJson.data.map(
-        (event: ResponseEventData) => ({
-          id: event.id,
-          type: event.type,
-          date: moment(event.attributes.date_of_the_show).format(
-            'dddd [,] DD MMM[,] YYYY',
-          ),
-          avatar: event.attributes.band_profile_image.trim(),
-          name: event.attributes.event_title,
-          location: event.attributes.location,
-          image: event.attributes.profile_image,
-          title: event.attributes.event_title,
-          description: event.attributes.description,
-          added_in_calendar: event.attributes.added_in_calendar,
-          post: {
-            likes: event.attributes.likes_count,
-            likeByMe: event.attributes.like_by_me,
-          },
-        }),
-      );
-      this.setState({
-        eventsData,
-        isLoading: false,
-      });
-    } else {
-      this.parseApiErrorResponse(responseJson);
     }
   };
   handleCreateCommentAPIResponse = () => {
@@ -507,16 +748,9 @@ export default class ItineraryDetailsController extends BlockComponent<
       eventsData: currentEventList,
     });
   };
+  /** Back to the planner, which still has the search the user filled in. */
   handleBackNavigationPress = () => {
-    const backMsg: Message = new Message(
-      getName(MessageEnum.NavigationMessage),
-    );
-    backMsg.addData(getName(MessageEnum.NavigationPropsMessage), this.props);
-    backMsg.addData(
-      getName(MessageEnum.NavigationTargetMessage),
-      'Eventregistration',
-    );
-    this.send(backMsg);
+    this.props.navigation.goBack();
   };
   handleNotificationNavigationPressed = () => {
     const nestedNotificationRoute = {
@@ -670,122 +904,35 @@ export default class ItineraryDetailsController extends BlockComponent<
     runEngine.sendMessage(postToogleLikeEventMsg.id, postToogleLikeEventMsg);
   };
 
-  handleGetTravelsSearchParams = async (itineraryId: number) => {
+  /**
+   * The signed-in travel search. It is asked for every category, because the
+   * category is filtered here together with the catalog.
+   */
+  handleGetTravelsList = async () => {
+    const {selectedCity, selectedState, startDate, endDate, selectedCountryCode} =
+      this.state.selectedParams;
     const token = await getStorageData('authToken');
-    const header = {
-      'Content-Type': configJSON.validationApiContentType,
+    if (!token) {
+      this.handleTripShowsResponse('search', null);
+      return;
+    }
+    const query = [
+      ['start_date', formatTripDate(startDate)],
+      ['end_date', formatTripDate(endDate)],
+      ['country', selectedCountryCode],
+      ['state', selectedState],
+      ['city', selectedCity],
+      ['category_id', ''],
+    ]
+      .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
+      .join('&');
+    this.getShowsApiCallId = this.sendGetRequest(
+      configJSON.getShowsEndPoint + query,
       token,
-    };
-    const requestMessage = new Message(
-      getName(MessageEnum.RestAPIRequestMessage),
     );
-
-    this.getTravelsParamsApiCallId = requestMessage.messageId;
-
-    requestMessage.addData(
-      getName(MessageEnum.RestAPIResponceEndPointMessage),
-      configJSON.getMyTravelsItinerariesEndPoint + `/${itineraryId}`,
-    );
-
-    requestMessage.addData(
-      getName(MessageEnum.RestAPIRequestHeaderMessage),
-      JSON.stringify(header),
-    );
-
-    requestMessage.addData(
-      getName(MessageEnum.RestAPIRequestMethodMessage),
-      configJSON.validationApiMethodType,
-    );
-
-    runEngine.sendMessage(requestMessage.id, requestMessage);
-  };
-  handleGetCategoryData = (id?: number) => {
-    let categoryId = id ? id.toString() : '0';
-    const categoryData = this.state.categories.find(
-      category => category.id === categoryId,
-    );
-    return categoryData;
-  };
-  handleGetTravelsList = async (paramsOverride?: {
-    selectedCity: string;
-    selectedState: string;
-    startDate: string;
-    endDate: string;
-    selectedCountryCode: string;
-    selectedType: any;
-  }) => {
-    const token = await getStorageData('authToken');
-    const params = paramsOverride ?? this.state.selectedParams;
-    const {
-      selectedCity,
-      selectedState,
-      startDate,
-      endDate,
-      selectedCountryCode,
-      selectedType,
-    } = params;
-
-    const header = {
-      'Content-Type': configJSON.validationApiContentType,
-      token: token,
-    };
-    const requestMessage = new Message(
-      getName(MessageEnum.RestAPIRequestMessage),
-    );
-    const selectedTypeValue = selectedType?.id ? selectedType.id : '';
-
-    this.getShowsApiCallId = requestMessage.messageId;
-
-    const selectedStartDate = startDate !== 'DD-MM-YYYY' ? startDate : '';
-    const selectedEndtDate = endDate !== 'DD-MM-YYYY' ? endDate : '';
-    const endPointParams = `start_date=${selectedStartDate}&end_date=${selectedEndtDate}&country=${selectedCountryCode}&state=${selectedState}&city=${selectedCity}&category_id=${selectedTypeValue}`;
-    const endpoint = configJSON.getShowsEndPoint + endPointParams;
-    const payload = {
-      start_date: selectedStartDate,
-      end_date: selectedEndtDate,
-      country: selectedCountryCode,
-      state: selectedState,
-      city: selectedCity,
-      category_id: selectedTypeValue,
-    };
-
-    requestMessage.addData(
-      getName(MessageEnum.RestAPIResponceEndPointMessage),
-      endpoint,
-    );
-
-    requestMessage.addData(
-      getName(MessageEnum.RestAPIRequestHeaderMessage),
-      JSON.stringify(header),
-    );
-
-    requestMessage.addData(
-      getName(MessageEnum.RestAPIRequestMethodMessage),
-      configJSON.validationApiMethodType,
-    );
-
-    console.log('[Eventregistration Search API] Request', {
-      apiRequestCallId: this.getShowsApiCallId,
-      method: configJSON.validationApiMethodType,
-      endpoint,
-      payload,
-    });
-
-    runEngine.sendMessage(requestMessage.id, requestMessage);
   };
   handleEditSearchBtn = () => {
-    const navigationMsg: Message = new Message(
-      getName(MessageEnum.NavigationMessage),
-    );
-    navigationMsg.addData(
-      getName(MessageEnum.NavigationPropsMessage),
-      this.props,
-    );
-    navigationMsg.addData(
-      getName(MessageEnum.NavigationTargetMessage),
-      'Eventregistration',
-    );
-    this.send(navigationMsg);
+    this.props.navigation.goBack();
   };
   replyToComment = () => {
     this.setState({isCommentsLoading: true, isReplying: false});
@@ -1060,62 +1207,21 @@ export default class ItineraryDetailsController extends BlockComponent<
     }
   };
 
-  handleEventLaunch = async (show: any, stateName: string) => {
-
-
-
-
-console.log("this is show",stateName);
-
-
-
-
-
-// return
-
-
-    try {
-      const userId = await getStorageData('user_id');
-
-      if (`${show.account_id}` === userId) {
-        console.log('yes data in if');
-        this.props.navigation.navigate('PostDetails', {
-          eventId: show?.id,
-          eventState: stateName,
-        });
-      } else {
-        console.log('yes data in 1', show.id);
-        console.log('yes data in 2', stateName);
-        console.log('yes data in 3', show.type);
-
-        const info = {
-          eventId: show.id,
-          eventState: stateName,
-        };
-        const screen =
-          show.type === 'show' ? 'AllEventDetailScreen' : 'PhotoLibraryDetail';
-        const msgData =
-          show.type === 'show'
-            ? MessageEnum.HelpCentreMessageData
-            : MessageEnum.PostDetailDataMessage;
-        this.handleNavigation(screen, info, msgData);
-      }
-    } catch (error) {}
+  handleEventLaunch = async (show: EventData, stateName: string) => {
+    const userId = await getStorageData('user_id');
+    const isOwnShow = Boolean(userId) && String(show.account_id) === String(userId);
+    this.props.navigation.navigate(
+      isOwnShow ? 'PostDetails' : 'AllEventDetailScreen',
+      {eventId: show.id, eventState: show.state || stateName},
+    );
   };
-  handleNavigation = (
-    screenToNavigate: string,
-    infoToSend: {},
-    msgData: any,
-  ) => {
-    this.props.navigation.navigate(screenToNavigate, infoToSend);
-  };
-
   addToCalanderApi = (eventID: string) => {
     const addEventToCalendarMsg = new Message(
       getName(MessageEnum.RestAPIRequestMessage),
     );
 
     this.calanderAddApiCallID = addEventToCalendarMsg.messageId;
+    this.calendarEventId = eventID;
 
     addEventToCalendarMsg.addData(
       getName(MessageEnum.RestAPIResponceEndPointMessage),
@@ -1144,7 +1250,16 @@ console.log("this is show",stateName);
     );
 
     if (responseJson != null && !responseJson.errors) {
+      this.setState(prev => ({
+        eventsData: prev.eventsData.map(event =>
+          event.id === this.calendarEventId
+            ? {...event, added_in_calendar: true}
+            : event,
+        ),
+      }));
       this.handleGetTravelsList();
+    } else if (responseJson?.errors) {
+      this.parseApiErrorResponse(responseJson);
     }
   };
   // Customizable Area End

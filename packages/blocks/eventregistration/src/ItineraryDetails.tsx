@@ -7,7 +7,7 @@ import ItineraryDetailsController, {
 } from "./ItineraryDetailsController";
 import Icon from "react-native-vector-icons/Feather";
 import { SwipeListView } from 'react-native-swipe-list-view';
-import {  ActivityIndicator,TouchableOpacity,  View, Text, Image,  StyleSheet, FlatList, RefreshControl, Pressable, Modal, KeyboardAvoidingView, TextInput, TouchableWithoutFeedback, StatusBar } from "react-native";
+import {  ActivityIndicator,TouchableOpacity,  View, Text, Image,  StyleSheet, FlatList, ScrollView, RefreshControl, Pressable, Modal, KeyboardAvoidingView, TextInput, TouchableWithoutFeedback, StatusBar } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { redesignTheme } from "../../utilities/src/Colors";
 import FontAwesome from "react-native-vector-icons/FontAwesome";
@@ -24,7 +24,7 @@ import {
   Theater } from "./assets";
   import MaterialCommunityIcons from "react-native-vector-icons/MaterialCommunityIcons";
   import FastImage from "../../../components/src/SafeFastImage"
-import { deviceHeight } from "../../../framework/src/Utilities";
+import { ALL_CATEGORIES, describeTripDates } from "./travelShows";
 
 // Customizable Area End
 
@@ -88,39 +88,114 @@ export default class ItineraryDetails extends ItineraryDetailsController {
   renderShow = () => {
     const styles = this.styles;
     const theme = this.getTravelResultsTheme();
-    const {startDate, endDate , selectedCity, selectedState , selectedCountryCode, selectedType} = this.state.selectedParams
-    const cityValue = selectedCity ? `${selectedCity}, ` : '';
-    const stateValue = selectedState ? `${selectedState}, ` : '';
+    const {startDate, endDate , selectedCity, selectedState , selectedCountryCode} = this.state.selectedParams
+    const place = [selectedCity, selectedState, selectedCountryCode].filter(Boolean).join(', ');
+    const count = this.getVisibleEvents().length;
 
     return (
       <View>
-        <Text style={styles.countShows}>{this.state.eventsData.length} {configJSON.searchShowsTitle}</Text>
+        <Text style={styles.countShows}>{count} {count === 1 ? 'show' : configJSON.searchShowsTitle}</Text>
         <View style={styles.cardView}>
           <View style={styles.row}>
           <Image source={calendarIcon} style={[styles.image, {tintColor: theme.primary}]} />
-            <Text style={styles.date}>{`${startDate} - ${endDate}`}</Text>
+            <Text style={styles.date}>{describeTripDates({startDate, endDate})}</Text>
           </View>
 
-          <View style={styles.row}>
+          <View style={[styles.row, {marginBottom: 0}]}>
             <Image source={location} style={[styles.image, {tintColor: theme.primary}]} />
-            <Text style={styles.date}>{`${cityValue}${stateValue}${selectedCountryCode}`}</Text>
-          </View>
-
-          <View style={styles.row}>
-            <Image source={Theater} style={[styles.image, {tintColor: theme.primary}]} />
-            <Text style={styles.date}>{selectedType ? `Show type : ${selectedType.attributes.name}` : 'Show type : All'}</Text>
+            <Text style={styles.date}>{place}</Text>
           </View>
         </View>
       </View>
     )
   }
-  editBtn = () => {
+  renderTripActions = () => {
     const styles = this.styles;
     const theme = this.getTravelResultsTheme();
+    const {isSaved, isSaving} = this.state;
     return (
-      <TouchableOpacity testID="searchBtn" onPress={this.handleEditSearchBtn} activeOpacity={0.7} style={styles.editBtn}>
-        <Text style={styles.editTextSty}>{configJSON.editTextButton}</Text>
-      </TouchableOpacity>
+      <View style={styles.tripActions}>
+        <TouchableOpacity
+          testID="saveTripBtn"
+          onPress={this.handleSaveTrip}
+          disabled={isSaved || isSaving}
+          activeOpacity={0.8}
+          style={[styles.saveTripBtn, isSaved && styles.savedTripBtn]}>
+          <Icon name={isSaved ? 'check' : 'bookmark'} size={14} color={isSaved ? theme.primary : '#FFFFFF'} />
+          <Text style={[styles.saveTripText, isSaved && {color: theme.primary}]}>
+            {isSaved ? 'Trip saved' : isSaving ? 'Saving…' : 'Save this trip'}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity testID="searchBtn" onPress={this.handleEditSearchBtn} activeOpacity={0.7} style={styles.editBtn}>
+          <Text style={styles.editTextSty}>{configJSON.editTextButton}</Text>
+        </TouchableOpacity>
+      </View>
+    )
+  }
+  /** Category tabs (All, Music, Art…) and the "My tastes" switch. */
+  renderFilters = () => {
+    const styles = this.styles;
+    const theme = this.getTravelResultsTheme();
+    const {categoryFilter, matchTastes} = this.state;
+    const notice = this.getTastesNotice();
+    return (
+      <View style={styles.filters}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <TouchableOpacity
+            testID="matchTastesChip"
+            activeOpacity={0.8}
+            onPress={() => this.setState({matchTastes: !matchTastes})}
+            style={[styles.filterChip, matchTastes && styles.filterChipActive]}>
+            <Icon name="heart" size={13} color={matchTastes ? theme.primary : theme.muted} style={{marginRight: 6}} />
+            <Text style={[styles.filterChipText, matchTastes && styles.filterChipTextActive]}>My tastes</Text>
+          </TouchableOpacity>
+          {this.getCategoryOptions().map(({name, count}) => {
+            const active = name === categoryFilter;
+            return (
+              <TouchableOpacity
+                key={name}
+                testID={`categoryChip-${name}`}
+                activeOpacity={0.8}
+                onPress={() => this.setState({categoryFilter: name})}
+                style={[styles.filterChip, active && styles.filterChipActive]}>
+                <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>{`${name} (${count})`}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+        {notice ? <Text style={styles.filterNotice}>{notice}</Text> : null}
+      </View>
+    )
+  }
+  renderEmptyResults = () => {
+    const styles = this.styles;
+    const {loadFailed, eventsData, categoryFilter, matchTastes, selectedParams} = this.state;
+    let text = 'No shows found for this trip.';
+    let button = '';
+    let onPress = () => {};
+    if (loadFailed) {
+      text = "We couldn't load shows. Check your connection.";
+      button = 'Try again';
+      onPress = this.loadTripShows;
+    } else if (eventsData.length > 0) {
+      const inCategory = categoryFilter === ALL_CATEGORIES ? '' : ` in ${categoryFilter}`;
+      text = `No shows${inCategory}${matchTastes ? ' match your tastes' : ''} on this trip.`;
+      button = `Show all ${eventsData.length}`;
+      onPress = () => this.setState({categoryFilter: ALL_CATEGORIES, matchTastes: false});
+    } else if (selectedParams.selectedCity) {
+      text = `No shows found in ${selectedParams.selectedCity} for these dates.`;
+      button = `Search all of ${selectedParams.selectedState || 'the US'}`;
+      onPress = this.handleSearchWholeState;
+    }
+    return (
+      <View style={styles.emptyResults}>
+        <Text style={styles.emptyResultsText}>{text}</Text>
+        {button ? (
+          <TouchableOpacity testID="emptyResultsBtn" activeOpacity={0.8} onPress={onPress} style={styles.saveTripBtn}>
+            <Text style={[styles.saveTripText, {marginLeft: 0}]}>{button}</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
     )
   }
   renderEventList = (item : EventData) => {
@@ -140,16 +215,24 @@ export default class ItineraryDetails extends ItineraryDetailsController {
             <View style={styles.eventDescription}>
 
               <Text style={styles.nameText}>{item.name}</Text>
+              {(item.categories || []).length > 0 || item.genre ? (
+                <View style={styles.categoryRow}>
+                  {(item.categories || []).map(category => (
+                    <Text key={category} style={styles.categoryBadge}>{category}</Text>
+                  ))}
+                  {item.genre ? <Text style={styles.genreText} numberOfLines={1}>{item.genre}</Text> : null}
+                </View>
+              ) : null}
 
-              <TouchableOpacity testID="locationBtn" onPress={this.openGoogleMaps.bind(this,item.location)} style={styles.locationContainer}>
+              <TouchableOpacity testID="locationBtn" onPress={this.openGoogleMaps.bind(this,[item.location, item.city, item.state].filter(Boolean).join(', '))} style={styles.locationContainer}>
                 <Image source={location} style={[styles.location, {tintColor: theme.primary}]} />
-                <Text style={styles.eventLocationTitle} numberOfLines={2}>{item.location} </Text>
+                <Text style={styles.eventLocationTitle} numberOfLines={2}>{[item.location, item.city].filter(Boolean).join(', ')} </Text>
                 <Text style={styles.locationLinkText}>location</Text>
               </TouchableOpacity>
             </View>
           </View>
           <View >
-            <Image style={styles.gallerySty} source={{uri: item.image}} />
+            {item.image ? <Image style={styles.gallerySty} source={{uri: item.image}} /> : null}
           </View>
           
           <View style={styles.viewSty}>
@@ -733,12 +816,8 @@ export default class ItineraryDetails extends ItineraryDetailsController {
             backgroundColor={theme.background}
           />
           {this.renderHeader()}
-          <View style={styles.content}>
-            {this.renderShow()}
-            {this.editBtn()}
-          </View>
           <FlatList
-              data={this.state.eventsData}
+              data={this.getVisibleEvents()}
               testID="eventsList"
               keyExtractor={(item) => item.id}
               renderItem={({item}) => this.renderEventList(item)}
@@ -746,20 +825,22 @@ export default class ItineraryDetails extends ItineraryDetailsController {
               scrollEnabled
               style={styles.list}
               contentContainerStyle={styles.listContent}
+              ListHeaderComponent={
+                <View style={styles.content}>
+                  {this.renderShow()}
+                  {this.renderTripActions()}
+                  {this.state.loadFailed ? null : this.renderFilters()}
+                </View>
+              }
               refreshControl={
                 <RefreshControl
                   refreshing={false}
+                  onRefresh={this.loadTripShows}
                   tintColor={theme.primary}
                 />
               }
-              ListEmptyComponent={() => {
-                return (
-                  <View style={{justifyContent: 'center', alignItems: 'center', backgroundColor: theme.background, paddingTop: 50, height: deviceHeight - 400}}>
-                    <Text style={{ fontSize: 14, fontWeight: '400', color: theme.muted }}>{"No record(s) found"}</Text>
-                  </View>
-                )
-              }}
-            />   
+              ListEmptyComponent={this.renderEmptyResults()}
+            />
             {this.state.showAcceptBtn && this.renderAcceptBtn()}
             {this.renderCommentsModal()}
             {this.renderRepliesModal()}
@@ -786,8 +867,97 @@ const createItineraryDetailsStyles = (theme: TravelResultsTheme) => StyleSheet.c
     backgroundColor: theme.background,
   },
   content: {
-    paddingHorizontal: 16,
     paddingTop: 16,
+  },
+  tripActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 12,
+  },
+  saveTripBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: theme.primary,
+    backgroundColor: theme.primary,
+  },
+  savedTripBtn: {
+    backgroundColor: 'transparent',
+  },
+  saveTripText: {
+    marginLeft: 6,
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  filters: {
+    marginTop: 10,
+    marginBottom: 6,
+  },
+  filterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    marginRight: 8,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: theme.border,
+    backgroundColor: theme.input,
+  },
+  filterChipActive: {
+    borderColor: theme.primary,
+    backgroundColor: theme.primarySoft,
+  },
+  filterChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: theme.foreground,
+  },
+  filterChipTextActive: {
+    color: theme.primary,
+  },
+  filterNotice: {
+    marginTop: 8,
+    fontSize: 12,
+    lineHeight: 17,
+    color: theme.muted,
+  },
+  emptyResults: {
+    alignItems: 'center',
+    paddingTop: 50,
+    paddingHorizontal: 24,
+  },
+  emptyResultsText: {
+    marginBottom: 16,
+    fontSize: 14,
+    textAlign: 'center',
+    color: theme.muted,
+  },
+  categoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginVertical: 4,
+  },
+  categoryBadge: {
+    marginRight: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+    overflow: 'hidden',
+    fontSize: 11,
+    fontWeight: '700',
+    color: theme.primary,
+    backgroundColor: theme.primarySoft,
+  },
+  genreText: {
+    flexShrink: 1,
+    fontSize: 12,
+    color: theme.muted,
   },
   list: {
     flex: 1,

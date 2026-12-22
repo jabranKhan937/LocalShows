@@ -48,6 +48,32 @@ export const normalizeName = (value: unknown) =>
 export const getShowId = (show: any) =>
   String(show?.id ?? show?.attributes?.id ?? '');
 
+/** /get_all_show returns { data: [ { <State>: [shows] } ] }; lists each once. */
+export const flattenCatalog = (json: any): any[] => {
+  const out: any[] = [];
+  const visit = (value: any) => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+    } else if (value && typeof value === 'object') {
+      if (value.id !== undefined || value.attributes) {
+        out.push(value);
+      } else {
+        Object.values(value).forEach(visit);
+      }
+    }
+  };
+  visit(json?.data ?? json);
+  // Posts and shows have separate ids, so the type is part of the key.
+  const seen = new Set<string>();
+  return out.filter(show => {
+    const id = getShowId(show);
+    const key = `${showAttrs(show).type || ''}:${id}`;
+    if (!id || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
 export const getLineupNames = (show: any): string[] => {
   const raw = showAttrs(show).line_ups;
   const list = typeof raw === 'string' ? raw.split(',') : Array.isArray(raw) ? raw : [];

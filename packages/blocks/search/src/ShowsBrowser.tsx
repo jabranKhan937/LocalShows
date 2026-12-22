@@ -23,6 +23,7 @@ import { lightTheme, redesignTheme } from '../../utilities/src/Colors';
 import {
   CatalogEntity,
   describeEntity,
+  flattenCatalog,
   formatShowDay,
   getLineupNames,
   getShowDistance,
@@ -198,33 +199,8 @@ export default class ShowsBrowser extends BlockComponent<Props, S, SS> {
       this.setState({ loading: false, failed: true });
       return;
     }
-    this.setState({ loading: false, failed: false, shows: this.flatten(json) });
+    this.setState({ loading: false, failed: false, shows: flattenCatalog(json) });
   }
-
-  /** /get_all_show returns { data: [ { <State>: [shows] } ] }. */
-  flatten = (json: any): any[] => {
-    const data = json?.data ?? json;
-    const out: any[] = [];
-    const visit = (value: any) => {
-      if (Array.isArray(value)) {
-        value.forEach(visit);
-      } else if (value && typeof value === 'object') {
-        if (value.id !== undefined || value.attributes) {
-          out.push(value);
-        } else {
-          Object.values(value).forEach(visit);
-        }
-      }
-    };
-    visit(data);
-    const seen = new Set<string>();
-    return out.filter(show => {
-      const id = getShowId(show);
-      if (!id || seen.has(id)) return false;
-      seen.add(id);
-      return true;
-    });
-  };
 
   // ---------------------------------------------------------- filtering
 

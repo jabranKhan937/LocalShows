@@ -39,6 +39,7 @@ import {
   TOP_CITIES_PREVIEW_COUNT,
 } from './EventregistrationController';
 import {Calendar} from 'react-native-calendars';
+import {ALL_CATEGORIES} from './travelShows';
 
 // Merge Engine - import assets - Start
 // Merge Engine - import assets - End
@@ -90,7 +91,9 @@ export default class Eventregistration extends EventregistrationController {
     const styles = this.styles;
     const theme = this.getTravelTheme();
     const hasMoreCards = this.state.itineraryList.length > 1;
-    const {cityName, endDate, showsCount, startDate, hasAcceptButton} = card;
+    const {cityName, endDate, startDate} = card;
+    const showsLabel = this.getTripShowsLabel(card);
+    const categoryName = this.getTripCategoryName(card);
     const cityNameFormatted =
       cityName.charAt(0).toUpperCase() + cityName.slice(1);
     return (
@@ -110,8 +113,8 @@ export default class Eventregistration extends EventregistrationController {
               Shows in{' '}
               <Text style={styles.itineraryCardDescription}>
                 {cityNameFormatted}
-              </Text>{' '}
-              ({showsCount})
+              </Text>
+              {showsLabel ? ` (${showsLabel})` : ''}
             </Text>
             <TouchableOpacity
               style={styles.removeIconBtn}
@@ -124,9 +127,18 @@ export default class Eventregistration extends EventregistrationController {
           <Text style={styles.label}>
             From {startDate} to {endDate}
           </Text>
-        </View>
-        <View style={{position: 'absolute', bottom: -60, left: 0, right: 0}}>
-          {hasAcceptButton && this.renderAcceptBtn(card)}
+          <View style={styles.tripTagsRow}>
+            {categoryName ? (
+              <Text style={styles.tripTag}>
+                {categoryName === ALL_CATEGORIES
+                  ? 'All categories'
+                  : categoryName}
+              </Text>
+            ) : null}
+            {card.matchPreference ? (
+              <Text style={styles.tripTag}>My tastes</Text>
+            ) : null}
+          </View>
         </View>
       </TouchableOpacity>
     );
@@ -232,13 +244,11 @@ export default class Eventregistration extends EventregistrationController {
             Match My Preferences
           </Text>
           <Text style={styles.preferenceSubtitle}>
-            Using saved tastes
+            {this.getTastesSummary()}
           </Text>
         </View>
         <TouchableWithoutFeedback
-          onPress={() =>
-            this.setState({isPrivateAccount: !this.state.isPrivateAccount})
-          }
+          onPress={this.handleToggleMatchPreference}
           testID="privateAccount">
           <View
             style={[
@@ -369,7 +379,7 @@ export default class Eventregistration extends EventregistrationController {
       onHide: this.handleToogleModalTypeField,
       onValueChange: (selectedType: string) =>
         this.handleSelectedTypeIos(selectedType),
-      title: 'Type',
+      title: 'Category',
       items: (this.state.typesList || []).map(item => ({
         key: item.id,
         label: item.attributes.name,
@@ -630,7 +640,7 @@ export default class Eventregistration extends EventregistrationController {
     const styles = this.styles;
     return (
       <>
-        <Text style={[styles.text, styles.textInputLabel]}>Type</Text>
+        <Text style={[styles.text, styles.textInputLabel]}>Category</Text>
         {this.renderTypeiOS()}
       </>
     );
@@ -778,23 +788,6 @@ export default class Eventregistration extends EventregistrationController {
     );
   };
 
-  renderAcceptBtn = (itinerary: ItineraryProps) => {
-    const styles = this.styles;
-    const theme = this.getTravelTheme();
-    return (
-      <View style={styles.acceptCardView}>
-        <Text style={styles.searchItineraryText}>
-          Search added to your itinerary
-        </Text>
-        <TouchableOpacity
-          testID="acceptBtn"
-          style={styles.acceptBtnView}
-          onPress={this.handleAcceptButton.bind(this, itinerary)}>
-          <Text style={styles.acceptBtn}>Accept</Text>
-        </TouchableOpacity>
-      </View>
-    );
-  };
   renderDeleteItineraryModal = () => {
     const styles = this.styles;
     const theme = this.getTravelTheme();
@@ -920,10 +913,14 @@ export default class Eventregistration extends EventregistrationController {
                 {this.renderPrivateAccount()}
                 <TouchableOpacity
                   testID="addItineraryBtn"
-                  style={[styles.itinerarybtn]}
+                  disabled={this.state.isSavingTrip}
+                  style={[
+                    styles.itinerarybtn,
+                    {opacity: this.state.isSavingTrip ? 0.5 : 1},
+                  ]}
                   onPress={this.handleAddToMyItinerary}>
                   <Text style={[styles.textStyle, styles.textItinerarybtn]}>
-                    Add to my itinerary
+                    {this.state.isSavingTrip ? 'Saving…' : 'Save this trip'}
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -1601,34 +1598,21 @@ const createTravelStyles = (theme: TravelTheme) => StyleSheet.create({
     justifyContent: 'center',
     borderRadius: 25,
   },
-  acceptCardView: {
-    backgroundColor: theme.primary,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
+  tripTagsRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderRadius: 8,
-    marginBottom: 45,
-    width: 350,
-    alignSelf: 'center',
+    flexWrap: 'wrap',
+    marginTop: 6,
   },
-  acceptBtn: {
+  tripTag: {
     color: theme.primary,
-    fontSize: 14,
+    backgroundColor: theme.primarySoft,
+    borderRadius: 10,
+    overflow: 'hidden',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    marginRight: 6,
+    fontSize: 11,
     fontWeight: '700',
-  },
-  acceptBtnView: {
-    backgroundColor: '#FFFFFF',
-    alignSelf: 'flex-end',
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    paddingVertical: 6,
-  },
-  searchItineraryText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '400',
   },
   iconSty: {
     height: 28,

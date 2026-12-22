@@ -42,6 +42,8 @@ exports.getCurrentStateCityAPIEndPoint = "/bx_block_search/search_state";
 exports.getStatesEndpoint = "/account_block/show_states?country_name=";
 exports.getCitiesEndpoint = "/account_block/show_cities?country_name=US&state=";
 exports.getShowsEndPoint = "/bx_block_eventregistration/search_shows?";
+exports.getAllShowsEndPoint = "/get_all_show";
+exports.getUserProfileEndPoint = "/account_block/show_user_profile";
 exports.getTopCitiesEndPoint = "/bx_block_eventregistration/top_cities";
 exports.checkUnreadNotificationsEndpoint = "/account_block/check_unread_notifications";
 // Customizable Area End
