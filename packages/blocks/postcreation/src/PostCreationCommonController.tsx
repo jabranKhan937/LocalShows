@@ -159,6 +159,8 @@ interface S {
   venueFollowsMe: boolean;
   venueFollowLoading: boolean;
   venueCreatorProfileImage: string;
+  /** The poster's own rules, shown when a venue's show has none of its own. */
+  venueCreatorRules: any[];
   lineupFollowingMap: Record<string, boolean>;
   lineupFollowsMeMap: Record<string, boolean>;
   lineupFollowLoadingMap: Record<string, boolean>;
@@ -333,6 +335,7 @@ export default class PostCreationCommonController extends BlockComponent<
       venueFollowsMe: false,
       venueFollowLoading: false,
       venueCreatorProfileImage: '',
+      venueCreatorRules: [],
       lineupFollowingMap: {},
       lineupFollowsMeMap: {},
       lineupFollowLoadingMap: {},
@@ -3295,11 +3298,15 @@ export default class PostCreationCommonController extends BlockComponent<
     const profileImage = this.readCreatorProfileImage(attrs);
     const nextState: {
       venueCreatorProfileImage?: string;
+      venueCreatorRules?: any[];
       venueFollowing?: boolean;
       venueFollowsMe?: boolean;
     } = {};
     if (profileImage) {
       nextState.venueCreatorProfileImage = profileImage;
+    }
+    if (Array.isArray(attrs.rules_and_regulations_icons)) {
+      nextState.venueCreatorRules = attrs.rules_and_regulations_icons;
     }
     if (!this.isOwnVenueAccount(this.getVenueAccountId())) {
       const raw = attrs.follow ?? attrs.is_following;

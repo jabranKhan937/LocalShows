@@ -30,6 +30,7 @@ import {
   darkAllEventStyles,
   lightAllEventStyles,
 } from '../../events/src/AllEventStyle';
+import { getPosterPlacement } from '../../events/src/showPoster';
 import {
   lightTheme,
   redesignTheme,
@@ -695,60 +696,34 @@ export default class PostDetails extends PostCreationController {
     );
   };
 
-  formatEventCreatorAccountTypeLabel = (accountType: string) => {
-    const map: Record<string, string> = {
-      'Record Label': 'Record Label',
-      Record_Label: 'Record Label',
-      Promoter: 'Promoter',
-      Booking_Agent: 'Booking Agent',
-      Agency: 'Agency',
-    };
-    if (map[accountType]) return map[accountType];
-    return accountType.replace(/_/g, ' ');
-  };
-
-  renderEventCreatorCategoryRow = () => {
-    const creator = this.state.eventDetail?.attributes?.event_creator;
-    if (!creator) {
-      return null;
-    }
-    const accountTypeLabel = this.formatEventCreatorAccountTypeLabel(
-      creator.account_type || '',
-    );
-    const canNavigate = Boolean(creator.id);
-
+  /** The label, promoter, agency… that posted the show. */
+  renderPostedByRow = () => {
+    if (this.getPosterPlacement() !== 'postedBy') return null;
+    const attributes = this.state.eventDetail?.attributes || {};
     return (
-      <View style={this.eventStyles.detailWebsiteRow}>
-        <View
-          style={[
-            this.eventStyles.eventDetails,
-            { alignItems: 'center', flex: 0 },
-          ]}
-        >
-          <Icon name="tag" size={16} color={this.getDetailTheme().primary} />
-          <Text style={[this.eventStyles.detailMetaLabel, { marginLeft: 8 }]}>
-            Category
-          </Text>
-        </View>
-        {canNavigate ? (
+      <View>
+        <Text style={this.eventStyles.detailSectionLabel}>POSTED BY</Text>
+        <View testID="postedByRow" style={this.eventStyles.detailVenueCard}>
+          {this.renderVenueCreatorAvatar(attributes)}
           <TouchableOpacity
-            testID="eventCreatorCategoryType"
-            style={{ flex: 1 }}
+            testID="postedByProfileBtn"
+            style={this.eventStyles.detailVenueTextWrap}
             onPress={() =>
               this.openEventCreatorProfileForCategoryRow(
-                String(creator.id),
-                creator.account_type,
+                this.getVenueAccountId(attributes),
+                attributes.event_creator?.account_type,
               )
             }
-            activeOpacity={0.7}
+            activeOpacity={0.8}
           >
-            <Text style={this.eventStyles.detailMetaValue}>{accountTypeLabel}</Text>
+            <Text
+              style={[this.eventStyles.detailVenueName, { marginBottom: 0 }]}
+              numberOfLines={2}
+            >
+              {this.getEventCreatorDisplayName(attributes) || 'View profile'}
+            </Text>
           </TouchableOpacity>
-        ) : (
-          <Text style={[this.eventStyles.detailMetaValue, { color: this.getDetailTheme().foreground }]}>
-            {accountTypeLabel}
-          </Text>
-        )}
+        </View>
       </View>
     );
   };
@@ -899,16 +874,45 @@ export default class PostDetails extends PostCreationController {
     );
   };
 
+  /** Where this show's poster belongs on the page; see showPoster.ts. */
+  getPosterPlacement = () => {
+    const attributes = this.state.eventDetail?.attributes || {};
+    const accountId = this.getVenueAccountId(attributes);
+    const lineup = this.state.selectedLineUp;
+    return getPosterPlacement({
+      accountId,
+      accountType: attributes.event_creator?.account_type,
+      isInLineup:
+        Array.isArray(lineup) &&
+        lineup.some((item: any) => this.getLineupAccountId(item) === accountId),
+    });
+  };
+
+  /** Stands in for a venue's logo when the venue did not post the show. */
+  renderVenuePin = () => (
+    <View
+      testID="venuePin"
+      style={[this.eventStyles.detailVenueIconWrap, { borderRadius: 22 }]}
+    >
+      <Icon name="map-pin" size={18} color={this.getDetailTheme().primary} />
+    </View>
+  );
+
   renderVenueCard = () => {
     if (!this.state.location && !this.state.address) return null;
     const attributes = this.state.eventDetail?.attributes || {};
     const fullAddress = this.getFullAddress();
-    const creatorId = this.getVenueAccountId(attributes);
+    // The poster's logo and profile only belong here when the venue itself
+    // posted the show.
+    const postedByVenue = this.getPosterPlacement() === 'venue';
+    const creatorId = postedByVenue ? this.getVenueAccountId(attributes) : '';
     return (
       <View>
         <Text style={this.eventStyles.detailSectionLabel}>VENUE</Text>
         <View testID="openMap" style={this.eventStyles.detailVenueCard}>
-          {this.renderVenueCreatorAvatar(attributes)}
+          {postedByVenue
+            ? this.renderVenueCreatorAvatar(attributes)
+            : this.renderVenuePin()}
           {creatorId ? (
             <TouchableOpacity
               testID="venueDetailsProfileBtn"
@@ -948,6 +952,14 @@ export default class PostDetails extends PostCreationController {
       this.state.rulesAndRegulationsIcons ||
       this.state.eventDetail?.attributes?.rules_and_regulations_icons ||
       [];
+
+    if (
+      rulesAndRegulationsIcons.length === 0 &&
+      this.getPosterPlacement() === 'venue'
+    ) {
+      // A venue's show without rules of its own follows the venue's rules.
+      rulesAndRegulationsIcons = this.state.venueCreatorRules || [];
+    }
 
     if (!Array.isArray(rulesAndRegulationsIcons)) {
       if (
@@ -1639,8 +1651,8 @@ export default class PostDetails extends PostCreationController {
           {this.renderLineup()}
           {this.renderDescription()}
           {this.renderVenueCard()}
+          {this.renderPostedByRow()}
           {this.renderEndDate()}
-          {this.renderEventCreatorCategoryRow()}
           {this.renderShowType()}
           {this.renderRulesAndRegulations()}
           <View style={this.eventStyles.detailTicketsWrap}>

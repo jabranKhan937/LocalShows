@@ -278,6 +278,8 @@ interface S {
   venueFollowsMe: boolean;
   venueFollowLoading: boolean;
   venueCreatorProfileImage: string;
+  /** The poster's own rules, shown when a venue's show has none of its own. */
+  venueCreatorRules: any[];
   lineupFollowingMap: Record<string, boolean>;
   lineupFollowsMeMap: Record<string, boolean>;
   lineupFollowLoadingMap: Record<string, boolean>;
@@ -419,6 +421,7 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
       venueFollowsMe: false,
       venueFollowLoading: false,
       venueCreatorProfileImage: '',
+      venueCreatorRules: [],
       lineupFollowingMap: {},
       lineupFollowsMeMap: {},
       lineupFollowLoadingMap: {},
@@ -573,6 +576,7 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
       eventDetail: {},
       commentsList: [],
       venueCreatorProfileImage: '',
+      venueCreatorRules: [],
       venueFollowing: false,
       venueFollowsMe: false,
       lineupFollowingMap: {},
@@ -4091,34 +4095,6 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
     }
   };
 
-  formatEventCreatorAccountTypeLabel = (accountType: string) => {
-    const map: Record<string, string> = {
-      'Record Label': 'Record Label',
-      Record_Label: 'Record Label',
-      Promoter: 'Promoter',
-      Booking_Agent: 'Booking Agent',
-      Agency: 'Agency',
-    };
-    if (map[accountType]) return map[accountType];
-    return accountType.replace(/_/g, ' ');
-  };
-
-  eventCreatorCategoryAccountTypes = [
-    'Record Label',
-    'Record_Label',
-    'Promoter',
-    'Booking_Agent',
-    'Agency',
-  ];
-
-  isEventCreatorCategoryAccountType = (
-    accountType: string | undefined | null,
-  ): boolean => {
-    if (!accountType) return false;
-    return this.eventCreatorCategoryAccountTypes.includes(accountType);
-  };
-
-  /** Same as PostDetails category row — opens other-user profile for event creator account types. */
   openEventCreatorProfileForCategoryRow = async (
     accountId: string,
     _accountType?: string | null,
@@ -4393,11 +4369,15 @@ export default class AllEventController extends BlockComponent<Props, S, SS> {
     const profileImage = this.readCreatorProfileImage(attrs);
     const nextState: {
       venueCreatorProfileImage?: string;
+      venueCreatorRules?: any[];
       venueFollowing?: boolean;
       venueFollowsMe?: boolean;
     } = {};
     if (profileImage) {
       nextState.venueCreatorProfileImage = profileImage;
+    }
+    if (Array.isArray(attrs.rules_and_regulations_icons)) {
+      nextState.venueCreatorRules = attrs.rules_and_regulations_icons;
     }
     if (!this.isOwnVenueAccount(this.getVenueAccountId())) {
       const raw = attrs.follow ?? attrs.is_following;
